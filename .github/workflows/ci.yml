@@ -32,6 +32,34 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: matrix.os == 'windows-latest'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify browser search with Microsoft Edge
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          OPENLENS_WEB_CLI: ${{ github.workspace }}/target/debug/openlens.exe
+          OPENLENS_BROWSER_CHANNEL: msedge
+        run: |
+          cargo build --locked -p openlens --features daemon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location apps/web
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run schema
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- src/api.generated.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run lint -- --max-warnings 0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd test
       - name: Verify CPU inference with ONNX Runtime
         if: matrix.os == 'ubuntu-latest'
         shell: bash
