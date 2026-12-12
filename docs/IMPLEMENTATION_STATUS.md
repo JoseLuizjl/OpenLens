@@ -34,7 +34,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
 | FR-25 | Open-set rejection | in_progress | Exact no-match. Calibrated rejection and hard negatives pending |
 | FR-26 | Provenance credentials | not_started | C2PA validation and status |
-| FR-27 | Evaluation | not_started | Reproducible reports, baselines and ablations |
+| FR-27 | Evaluation | in_progress | Release CLI exact smoke baseline. Comparative suites, ablations and larger datasets pending |
 | FR-28 | Offline operation | in_progress | Offline exact path. Verify policy through network-capable integrations |
 
 ## Roadmap
@@ -64,6 +64,12 @@ persistence, collection scope, re-encoding, valid no-match, replacement, and
 configuration precedence. The [dependency inventory](dependencies.md) records
 the declared licenses in the resolved Windows graph.
 
-Next, collect the release-mode exact-search smoke baseline and implement
-versioned perceptual fingerprints with upstream comparison vectors. Model and
-dataset acquisition remain opt-in. FFmpeg was absent from the current PATH.
+`cargo build --workspace --release --locked --offline` passed. The [release CLI
+smoke baseline](../benchmarks/results/exact-smoke-windows.md) verified 60 queries
+over 32 generated images. GitHub CI passed on Windows and Linux at `887e7c8`.
+macOS could not open SQLite indexes at paths below `/var`. The directory
+canonicalization fix needs a fresh matrix run.
+
+Next, verify versioned perceptual fingerprints against reference vectors and
+exercise the copy search CLI on generated transforms. Model and dataset
+acquisition remain opt-in. FFmpeg was absent from the current PATH.
