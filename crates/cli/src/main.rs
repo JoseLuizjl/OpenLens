@@ -193,6 +193,7 @@ fn main() -> ExitCode {
                     openlens_core::Error::Database(_) | openlens_core::Error::InvalidIndex(_),
                 ) => 4,
                 CliError::Model(ModelError::Manifest(_)) => 2,
+                CliError::Model(ModelError::Network(_)) => 5,
                 CliError::Model(ModelError::NotInstalled { .. }) | CliError::Capability(_) => 3,
                 CliError::Model(_) => 4,
                 CliError::Configuration(_) | CliError::Core(_) => 2,
@@ -368,7 +369,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 )?;
             }
         },
-        Command::Models { command } => models::run(command, &directory, writer, format)?,
+        Command::Models { command } => {
+            models::run(command, &directory, cli.offline, writer, format)?
+        }
         Command::Search {
             image,
             collection,

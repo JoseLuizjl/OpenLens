@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use openlens_core::models::ModelRegistry;
+use openlens_core::models::{ModelError, ModelRegistry};
 
 use crate::{CliError, Format, output};
 
@@ -16,6 +16,14 @@ pub(super) enum ModelCommand {
         manifest: PathBuf,
         #[arg(long, value_name = "FILE")]
         artifact: PathBuf,
+    },
+    /// Download the public HTTPS artifact in a local manifest and verify it before installing.
+    Download {
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+        /// Permit HTTPS requests for this artifact.
+        #[arg(long)]
+        allow_network: bool,
     },
     /// Verify an installed model artifact against its recorded digest.
     Verify {
@@ -38,6 +46,7 @@ pub(super) enum ModelCommand {
 pub(super) fn run(
     command: ModelCommand,
     directory: &Path,
+    offline: bool,
     writer: &mut impl Write,
     format: Format,
 ) -> Result<(), CliError> {
@@ -71,6 +80,37 @@ pub(super) fn run(
                     installed.id, installed.revision
                 )
             })?;
+        }
+        ModelCommand::Download {
+            manifest,
+            allow_network,
+        } => {
+            if offline {
+                return Err(
+                    ModelError::Network("downloads are disabled by --offline".into()).into(),
+                );
+            }
+            if !allow_network {
+                return Err(ModelError::Network("downloads require --allow-network".into()).into());
+            }
+            #[cfg(feature = "model-download")]
+            {
+                let installed = registry.download(&manifest)?;
+                output(writer, format, &installed, |out| {
+                    writeln!(
+                        out,
+                        "Verified artifact ready for {}@{}",
+                        installed.id, installed.revision
+                    )
+                })?;
+            }
+            #[cfg(not(feature = "model-download"))]
+            {
+                let _ = manifest;
+                return Err(CliError::Capability(
+                    "downloads require an OpenLens build with --features model-download".into(),
+                ));
+            }
         }
         ModelCommand::Verify { id, revision } => {
             let verified = registry.verify(&id, &revision)?;

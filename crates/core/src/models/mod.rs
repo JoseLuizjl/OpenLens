@@ -1,3 +1,5 @@
+#[cfg(feature = "model-download")]
+mod download;
 mod manifest;
 
 use std::fmt::Write as _;
@@ -27,6 +29,8 @@ pub enum ModelError {
     Integrity(String),
     #[error("model revision {id}@{revision} already has a different manifest")]
     Conflict { id: String, revision: String },
+    #[error("model download: {0}")]
+    Network(String),
     #[error("cannot access {path}: {source}")]
     Io {
         path: PathBuf,
@@ -75,6 +79,16 @@ impl ModelRegistry {
         artifact_path: &Path,
     ) -> Result<ModelManifest, ModelError> {
         let manifest = read_manifest(manifest_path)?;
+        self.install_with(manifest, |manifest, destination, artifact| {
+            check_artifact(manifest, artifact_path, Some((destination, artifact)))
+        })
+    }
+
+    fn install_with(
+        &self,
+        manifest: ModelManifest,
+        transfer: impl FnOnce(&ModelManifest, &Path, &mut File) -> Result<(), ModelError>,
+    ) -> Result<ModelManifest, ModelError> {
         let model_dir = self.model_dir(&manifest.id);
         let revision_dir = self.revision_dir(&manifest.id, &manifest.revision);
         if !directory_exists(&self.root)? {
@@ -98,11 +112,7 @@ impl ModelRegistry {
         let destination = staging.path().join(ARTIFACT_NAME);
         let mut artifact =
             File::create_new(&destination).map_err(|error| file_error(&destination, error))?;
-        check_artifact(
-            &manifest,
-            artifact_path,
-            Some((&destination, &mut artifact)),
-        )?;
+        transfer(&manifest, &destination, &mut artifact)?;
         artifact
             .sync_all()
             .map_err(|error| file_error(&destination, error))?;
@@ -221,18 +231,25 @@ fn read_manifest(path: &Path) -> Result<ModelManifest, ModelError> {
 fn check_artifact(
     manifest: &ModelManifest,
     path: &Path,
-    mut destination: Option<(&Path, &mut dyn Write)>,
+    destination: Option<(&Path, &mut dyn Write)>,
 ) -> Result<(), ModelError> {
     let file = regular_file(path)?;
+    check_stream(manifest, file, |error| file_error(path, error), destination)
+}
+
+fn check_stream(
+    manifest: &ModelManifest,
+    stream: impl Read,
+    read_error: impl Fn(io::Error) -> ModelError,
+    mut destination: Option<(&Path, &mut dyn Write)>,
+) -> Result<(), ModelError> {
     let expected = manifest.artifact.size_bytes;
-    let mut stream = file.take(expected.saturating_add(1));
+    let mut stream = stream.take(expected.saturating_add(1));
     let mut checksum = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut size = 0_u64;
     loop {
-        let count = stream
-            .read(&mut buffer)
-            .map_err(|error| file_error(path, error))?;
+        let count = stream.read(&mut buffer).map_err(&read_error)?;
         if count == 0 {
             break;
         }

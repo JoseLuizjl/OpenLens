@@ -38,6 +38,37 @@ scaled to `[0, 1]`. Text manifests declare `kind: text`, a `version`, a
 `tokenizer` identifier, and `max_tokens`. The input tensors have integer dtype
 and shape `[batch, max_tokens]`.
 
+## Download an artifact
+
+Build with `--features model-download` and set `artifact.source` in the local
+manifest to a permanent public HTTPS URL. Use a URL without credentials, a
+query, or a fragment. Record the artifact's license, byte count, and SHA-256
+before installing the revision.
+
+```sh
+cargo build --release --locked --features model-download
+openlens --index ./data models download --manifest ./encoder.json --allow-network
+openlens --offline --index ./data models verify my-encoder --revision v1
+```
+
+The download command requires `--allow-network`. `--offline` denies it even
+with that option. Each HTTPS connection uses public DNS addresses and checks
+the destination on redirects. The client connects directly and applies each
+origin's `robots.txt` rules for OpenLens. It follows up to five redirects,
+limits robots files to 512 KiB, and checks a five-minute download deadline.
+Connections allow up to five seconds and individual network waits up to 30
+seconds.
+
+The registry streams the response through the declared byte limit and SHA-256
+check before publishing the revision. A failed transfer can be retried with
+the same manifest. An already installed, matching revision is verified locally.
+Search and embedding use installed revisions. Network and policy errors exit
+with status 5.
+
+The Windows smoke test downloaded the repository's 118-byte generated ONNX
+fixture at `31462f6`, verified its SHA-256 offline, and rejected an incorrect
+digest without publishing that revision. [Pinned fixture](https://github.com/JoseLuizjl/OpenLens/blob/31462f67f4e9d090d33621c246d00899777e098acb93ef579b578e67e5289ea8/fixtures/onnx/flatten.onnx)
+
 ## CPU image inference
 
 Build the optional CPU command and point it at an installed model revision and

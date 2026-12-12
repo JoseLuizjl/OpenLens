@@ -72,6 +72,44 @@ fn write_manifest(directory: &Path, value: &Value) -> PathBuf {
 }
 
 #[test]
+fn download_requires_network_opt_in_and_respects_offline_mode() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let index = sandbox.path().join("index");
+    let mut metadata = manifest();
+    metadata["artifact"]["source"] = json!("https://127.0.0.1/artifact.onnx");
+    let manifest = write_manifest(sandbox.path(), &metadata);
+    let path = manifest.to_str().unwrap();
+    let args = ["download", "--manifest", path];
+    let allowed = ["download", "--manifest", path, "--allow-network"];
+    let request = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&index)
+            .arg("models")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let no_opt_in = request(&args);
+    assert_eq!(no_opt_in.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&no_opt_in.stderr).contains("require --allow-network"));
+    let offline = invoke(&index, &allowed);
+    assert_eq!(offline.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&offline.stderr).contains("disabled by --offline"));
+
+    let explicit = request(&allowed);
+    if cfg!(feature = "model-download") {
+        assert_eq!(explicit.status.code(), Some(5));
+        assert!(String::from_utf8_lossy(&explicit.stderr).contains("is not a public address"));
+    } else {
+        assert_eq!(explicit.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&explicit.stderr).contains("--features model-download"));
+    }
+    assert_eq!(success(&index, &["list"]), json!([]));
+}
+
+#[test]
 fn verified_local_install_persists_across_processes() {
     let sandbox = tempfile::tempdir().unwrap();
     let index = sandbox.path().join("index");
