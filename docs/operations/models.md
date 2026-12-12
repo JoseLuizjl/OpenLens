@@ -93,3 +93,35 @@ file invisible to readers. Retrying the same write reuses its segment. Files
 whose references were removed by rollback or asset replacement may remain on
 disk until compaction is available. The reference algorithm is a flat scan for
 small corpora.
+
+## Approximate vector retrieval
+
+Build with `cargo build --release --locked --features ann`. The ANN feature
+includes the CPU inference feature. It uses USearch 2.26.6 and needs the C++
+toolchain already used by the PDQ bindings.
+
+```sh
+openlens --offline --index ./data index build-ann --model my-encoder --revision v1
+openlens --offline --index ./data search ./query.png --intent vector --backend ann --limit 10 --model my-encoder --revision v1 --runtime /path/to/libonnxruntime.so
+```
+
+Add `--collection NAME` to both commands to use a named collection. Build the
+graph after embedding the collection. The graph belongs to that collection,
+model space, and index generation. A missing or stale graph returns an error.
+Run `index build-ann` again after an index change. You can still use
+`--backend exact` independently of the graph.
+
+Each search asks USearch for at most four times the requested limit and
+reranks those members from the original float32 vectors. `vectors_scanned`
+counts full-precision evaluations. A CLI invocation reads and validates the
+serialized graph before loading it. That cost is included in scan timing.
+
+The build is capped at 250,000 vectors, 256 MiB of serialized graph data, and
+a dimension-dependent preflight limit. Those are implementation bounds.
+Memory use includes both the serialized file and native graph allocations.
+The graph is rebuilt as a whole. An ingest that overlaps the build can make
+publication fail with a retryable generation mismatch.
+
+If `index verify` identifies a corrupt `.ann` file, move it out of `ann-v1`
+and rebuild the affected collection and model revision from the original
+vectors. The rebuild publishes a new valid reference. Run `index verify` again.

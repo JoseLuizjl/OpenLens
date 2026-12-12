@@ -21,11 +21,19 @@ pub struct VectorSearch {
     pub model_id: String,
     pub revision: String,
     pub representation_id: String,
+    pub backend: VectorBackend,
     pub metric: crate::models::Metric,
     pub score_direction: &'static str,
     pub vectors_scanned: usize,
     pub candidates: Vec<VectorCandidate>,
     pub timing_ms: VectorSearchTiming,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorBackend {
+    Exact,
+    Ann,
 }
 
 #[derive(Serialize)]
@@ -44,11 +52,11 @@ pub struct VectorCandidate {
 }
 
 pub(crate) struct VectorSpace {
-    identity: [u8; 32],
-    dimensions: usize,
+    pub(crate) identity: [u8; 32],
+    pub(crate) dimensions: usize,
     contract: String,
     #[cfg(feature = "onnx")]
-    metric: crate::models::Metric,
+    pub(crate) metric: crate::models::Metric,
 }
 
 pub(crate) struct VectorWrite<'a> {
@@ -59,7 +67,7 @@ pub(crate) struct VectorWrite<'a> {
 #[cfg(feature = "onnx")]
 impl VectorSpace {
     pub(crate) fn from_manifest(manifest: &crate::models::ModelManifest) -> Result<Self> {
-        use crate::models::{Preprocessing, Representation, Tensor};
+        use crate::models::{Preprocessing, Provider, Representation, Tensor};
 
         #[derive(Serialize)]
         struct Contract<'a> {
@@ -74,7 +82,21 @@ impl VectorSpace {
             representation: &'a Representation,
         }
 
-        let dimensions = manifest.output.shape[1].expect("validated embedding dimension") as usize;
+        let (Preprocessing::Image { .. }, [_, Some(dimensions)]) =
+            (&manifest.preprocessing, manifest.output.shape.as_slice())
+        else {
+            return Err(Error::InvalidInput(
+                "expected an image embedding model".into(),
+            ));
+        };
+        let dimensions = *dimensions as usize;
+        if !manifest.providers.contains(&Provider::Cpu)
+            || !(1..=MAX_DIMENSIONS).contains(&dimensions)
+        {
+            return Err(Error::InvalidInput(
+                "unsupported CPU image embedding contract".into(),
+            ));
+        }
         let contract = serde_json::to_string(&Contract {
             adapter: "onnx-cpu-image-v1",
             model_id: &manifest.id,
@@ -155,35 +177,44 @@ pub(crate) fn publish(
         segment.extend_from_slice(&value.to_le_bytes());
     }
     let digest = blake3::hash(&segment);
-    let root = segment_directory(directory)?;
+    publish_segment(directory, "vectors-v1", "vec", digest.as_bytes(), &segment)?;
+    connection.execute(
+        "INSERT INTO vector_features_v1 VALUES (?1, ?2, ?3)",
+        params![space_id, asset.as_slice(), digest.as_bytes().as_slice()],
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn publish_segment(
+    directory: &Path,
+    folder: &str,
+    extension: &str,
+    digest: &[u8; 32],
+    bytes: &[u8],
+) -> Result<()> {
+    let root = segment_directory(directory, folder)?;
     if !root.is_dir() {
         match fs::create_dir(&root) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                segment_directory(directory)?;
+                segment_directory(directory, folder)?;
             }
             Err(error) => return Err(Error::io(&root, error)),
         }
     }
-    let path = segment_path(&root, digest.as_bytes());
+    let path = segment_path(&root, digest, extension);
     let mut staged = tempfile::Builder::new()
         .prefix(".staged-")
         .tempfile_in(&root)
         .map_err(|error| Error::io(&root, error))?;
     staged
-        .write_all(&segment)
+        .write_all(bytes)
         .and_then(|()| staged.as_file().sync_all())
         .map_err(|error| Error::io(staged.path(), error))?;
     match staged.persist_noclobber(&path) {
         Ok(_) => (),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            read_segment(
-                directory,
-                digest.as_bytes(),
-                &space.identity,
-                asset,
-                space.dimensions,
-            )?;
+            read_segment_bytes(&path, digest, bytes.len())?;
         }
         Err(error) => return Err(Error::io(&path, error.error)),
     }
@@ -194,14 +225,10 @@ pub(crate) fn publish(
             .and_then(|file| file.sync_all())
             .map_err(|error| Error::io(directory, error))?;
     }
-    connection.execute(
-        "INSERT INTO vector_features_v1 VALUES (?1, ?2, ?3)",
-        params![space_id, asset.as_slice(), digest.as_bytes().as_slice()],
-    )?;
-    Ok(true)
+    Ok(())
 }
 
-fn check_space(connection: &Connection, space: &VectorSpace) -> Result<()> {
+pub(crate) fn check_space(connection: &Connection, space: &VectorSpace) -> Result<()> {
     let recorded: Option<(u32, String)> = connection
         .query_row(
             "SELECT dimensions, contract FROM vector_spaces_v1 WHERE space_id = ?1",
@@ -219,51 +246,41 @@ fn check_space(connection: &Connection, space: &VectorSpace) -> Result<()> {
     Ok(())
 }
 
-fn segment_directory(directory: &Path) -> Result<PathBuf> {
-    let root = directory.join("vectors-v1");
+pub(crate) fn segment_directory(directory: &Path, folder: &str) -> Result<PathBuf> {
+    let root = directory.join(folder);
     match fs::symlink_metadata(&root) {
         Ok(metadata) if metadata.is_dir() => Ok(root),
-        Ok(_) => Err(Error::InvalidIndex(
-            "vector directory must be an unlinked directory".into(),
-        )),
+        Ok(_) => Err(Error::InvalidIndex(format!(
+            "segment directory must be an unlinked directory: {}",
+            root.display()
+        ))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(root),
         Err(error) => Err(Error::io(&root, error)),
     }
 }
 
-fn segment_path(root: &Path, digest: &[u8; 32]) -> PathBuf {
+pub(crate) fn segment_path(root: &Path, digest: &[u8; 32], extension: &str) -> PathBuf {
     root.join(format!(
-        "{}.vec",
+        "{}.{extension}",
         blake3::Hash::from_bytes(*digest).to_hex()
     ))
 }
 
-fn read_segment(
+pub(crate) fn read_segment(
     directory: &Path,
     digest: &[u8; 32],
     space: &[u8; 32],
     asset: &[u8; 32],
     dimensions: usize,
 ) -> Result<Vec<f32>> {
-    let root = segment_directory(directory)?;
-    let path = segment_path(&root, digest);
+    let root = segment_directory(directory, "vectors-v1")?;
+    let path = segment_path(&root, digest, "vec");
     let invalid =
         |detail: &str| Error::InvalidIndex(format!("vector segment {}: {detail}", path.display()));
     if !(1..=MAX_DIMENSIONS).contains(&dimensions) {
         return Err(invalid("invalid dimension"));
     }
-    let expected_len = HEADER_SIZE + 4 * dimensions;
-    let metadata = fs::symlink_metadata(&path).map_err(|error| invalid(&error.to_string()))?;
-    if !metadata.is_file() || metadata.len() != expected_len as u64 {
-        return Err(invalid("unexpected file type or length"));
-    }
-    let mut bytes = Vec::with_capacity(expected_len);
-    File::open(&path)
-        .and_then(|file| file.take(expected_len as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|error| invalid(&error.to_string()))?;
-    if bytes.len() != expected_len || blake3::hash(&bytes).as_bytes() != digest {
-        return Err(invalid("checksum or length mismatch"));
-    }
+    let bytes = read_segment_bytes(&path, digest, HEADER_SIZE + 4 * dimensions)?;
     if &bytes[..8] != SEGMENT_MAGIC
         || &bytes[8..40] != space
         || &bytes[40..72] != asset
@@ -280,6 +297,23 @@ fn read_segment(
         .collect::<Vec<_>>();
     validate_values(&values, dimensions).map_err(|error| invalid(&error.to_string()))?;
     Ok(values)
+}
+
+pub(crate) fn read_segment_bytes(path: &Path, digest: &[u8; 32], size: usize) -> Result<Vec<u8>> {
+    let invalid =
+        |detail: &str| Error::InvalidIndex(format!("segment {}: {detail}", path.display()));
+    let metadata = fs::symlink_metadata(path).map_err(|error| invalid(&error.to_string()))?;
+    if !metadata.is_file() || metadata.len() != size as u64 {
+        return Err(invalid("unexpected file type or length"));
+    }
+    let mut bytes = Vec::with_capacity(size);
+    File::open(path)
+        .and_then(|file| file.take(size as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|error| invalid(&error.to_string()))?;
+    if bytes.len() != size || blake3::hash(&bytes).as_bytes() != digest {
+        return Err(invalid("checksum or length mismatch"));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn verify(connection: &Connection, directory: &Path) -> Result<()> {
@@ -314,7 +348,7 @@ pub(crate) fn verify(connection: &Connection, directory: &Path) -> Result<()> {
 }
 
 #[cfg(feature = "onnx")]
-mod exact {
+mod retrieval {
     use std::cmp::Ordering;
     use std::collections::BinaryHeap;
     use std::time::Instant;
@@ -354,6 +388,60 @@ mod exact {
         }
     }
 
+    impl Ranked {
+        fn into_candidate(self) -> VectorCandidate {
+            VectorCandidate {
+                asset_id: blake3::Hash::from_bytes(self.asset).to_hex().to_string(),
+                score: self.score,
+                confidence: None,
+                verification: "unverified",
+                example_path: self.path,
+            }
+        }
+    }
+
+    struct Scorer<'a> {
+        query: &'a VectorWrite<'a>,
+        norm: f64,
+    }
+
+    impl<'a> Scorer<'a> {
+        fn new(query: &'a VectorWrite<'a>) -> Self {
+            Self {
+                query,
+                norm: if query.space.metric == Metric::Cosine {
+                    norm(&query.values)
+                } else {
+                    1.0
+                },
+            }
+        }
+
+        fn rank(
+            &self,
+            directory: &Path,
+            asset: [u8; 32],
+            digest: &[u8; 32],
+            path: String,
+        ) -> Result<Ranked> {
+            let space = self.query.space;
+            let values =
+                read_segment(directory, digest, &space.identity, &asset, space.dimensions)?;
+            let score = score(space.metric, &self.query.values, self.norm, &values)?;
+            let sort_key = if space.metric == Metric::Euclidean {
+                score
+            } else {
+                -score
+            } + 0.0;
+            Ok(Ranked {
+                score,
+                sort_key,
+                asset,
+                path,
+            })
+        }
+    }
+
     impl Index {
         pub fn search_vectors(
             &mut self,
@@ -361,6 +449,17 @@ mod exact {
             collection: &str,
             limit: u32,
             encoder: &mut OnnxImageEncoder,
+        ) -> Result<VectorSearch> {
+            self.search_vectors_with(path, collection, limit, encoder, VectorBackend::Exact)
+        }
+
+        pub fn search_vectors_with(
+            &mut self,
+            path: &Path,
+            collection: &str,
+            limit: u32,
+            encoder: &mut OnnxImageEncoder,
+            backend: VectorBackend,
         ) -> Result<VectorSearch> {
             if !(1..=100).contains(&limit) {
                 return Err(Error::InvalidInput(
@@ -380,16 +479,30 @@ mod exact {
                 [],
                 |row| row.get(0),
             )?;
-            let (candidates, vectors_scanned) = if schema_version(&transaction)? >= 3 {
-                scan(
+            let (candidates, vectors_scanned) = match backend {
+                VectorBackend::Exact if schema_version(&transaction)? < 3 => (Vec::new(), 0),
+                VectorBackend::Exact => scan(
                     &transaction,
                     &self.directory,
                     collection,
                     &query,
                     limit as usize,
-                )?
-            } else {
-                (Vec::new(), 0)
+                )?,
+                #[cfg(feature = "ann")]
+                VectorBackend::Ann => scan_ann(
+                    &transaction,
+                    &self.directory,
+                    collection,
+                    generation,
+                    &query,
+                    limit as usize,
+                )?,
+                #[cfg(not(feature = "ann"))]
+                VectorBackend::Ann => {
+                    return Err(Error::InvalidInput(
+                        "ANN search requires an OpenLens build with --features ann".into(),
+                    ));
+                }
             };
             transaction.commit()?;
             Ok(VectorSearch {
@@ -404,6 +517,7 @@ mod exact {
                 model_id: embedding.model_id,
                 revision: embedding.revision,
                 representation_id: embedding.representation_id,
+                backend,
                 metric: space.metric,
                 score_direction: if space.metric == Metric::Euclidean {
                     "lower_is_closer"
@@ -437,34 +551,11 @@ mod exact {
              GROUP BY f.pixel_hash, f.segment",
         )?;
         let mut rows = stmt.query(params![space.identity.as_slice(), collection])?;
-        let query_norm = if space.metric == Metric::Cosine {
-            norm(&query.values)
-        } else {
-            1.0
-        };
+        let scorer = Scorer::new(query);
         let mut heap = BinaryHeap::with_capacity(limit);
         let mut scanned = 0;
         while let Some(row) = rows.next()? {
-            let asset = row.get(0)?;
-            let values = read_segment(
-                directory,
-                &row.get(1)?,
-                &space.identity,
-                &asset,
-                space.dimensions,
-            )?;
-            let score = score(space.metric, &query.values, query_norm, &values)?;
-            let sort_key = if space.metric == Metric::Euclidean {
-                score
-            } else {
-                -score
-            } + 0.0;
-            let candidate = Ranked {
-                score,
-                sort_key,
-                asset,
-                path: row.get(2)?,
-            };
+            let candidate = scorer.rank(directory, row.get(0)?, &row.get(1)?, row.get(2)?)?;
             if heap.len() < limit {
                 heap.push(candidate);
             } else if let Some(mut worst) = heap.peek_mut()
@@ -477,17 +568,57 @@ mod exact {
         let candidates = heap
             .into_sorted_vec()
             .into_iter()
-            .map(|candidate| VectorCandidate {
-                asset_id: blake3::Hash::from_bytes(candidate.asset)
-                    .to_hex()
-                    .to_string(),
-                score: candidate.score,
-                confidence: None,
-                verification: "unverified",
-                example_path: candidate.path,
-            })
+            .map(Ranked::into_candidate)
             .collect();
         Ok((candidates, scanned))
+    }
+
+    #[cfg(feature = "ann")]
+    fn scan_ann(
+        connection: &Connection,
+        directory: &Path,
+        collection: &str,
+        generation: i64,
+        query: &VectorWrite<'_>,
+        limit: usize,
+    ) -> Result<(Vec<VectorCandidate>, usize)> {
+        let keys = crate::ann::shortlist(
+            connection,
+            directory,
+            collection,
+            generation,
+            query.space,
+            &query.values,
+            limit,
+        )?;
+        let mut stmt = connection.prepare(
+            "SELECT f.segment, (SELECT MIN(o.path) FROM encodings e JOIN occurrences o ON o.byte_hash = e.byte_hash
+                 WHERE e.pixel_hash = f.pixel_hash AND o.collection = ?2)
+             FROM vector_features_v1 f WHERE f.space_id = ?1 AND f.pixel_hash = ?3",
+        )?;
+        let scorer = Scorer::new(query);
+        let mut ranked = Vec::with_capacity(keys.len());
+        for asset in keys {
+            let (digest, path): ([u8; 32], Option<String>) = stmt.query_row(
+                params![
+                    query.space.identity.as_slice(),
+                    collection,
+                    asset.as_slice()
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let path = path.ok_or_else(|| {
+                Error::InvalidIndex("ANN member is outside the selected collection".into())
+            })?;
+            ranked.push(scorer.rank(directory, asset, &digest, path)?);
+        }
+        let scanned = ranked.len();
+        ranked.sort_unstable();
+        ranked.truncate(limit);
+        Ok((
+            ranked.into_iter().map(Ranked::into_candidate).collect(),
+            scanned,
+        ))
     }
 
     fn score(metric: Metric, query: &[f32], query_norm: f64, values: &[f32]) -> Result<f64> {

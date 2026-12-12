@@ -68,9 +68,12 @@ enum Command {
         collection: String,
         #[arg(long, value_enum, default_value = "exact")]
         intent: Intent,
-        /// Maximum exact occurrences and copy candidates to return.
+        /// Maximum matching occurrences or candidates to return.
         #[arg(long, default_value_t = 20)]
         limit: u32,
+        /// Select the backend for vector search. Defaults to exact.
+        #[arg(long, value_enum)]
+        backend: Option<VectorSearchBackend>,
         #[command(flatten)]
         encoder: EncoderArgs,
     },
@@ -81,6 +84,12 @@ enum Intent {
     Exact,
     Copy,
     Vector,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum VectorSearchBackend {
+    Exact,
+    Ann,
 }
 
 #[derive(Args)]
@@ -139,6 +148,15 @@ enum IndexCommand {
         recursive: bool,
         #[command(flatten)]
         encoder: EncoderArgs,
+    },
+    /// Publish an ANN graph for one collection and installed model revision.
+    BuildAnn {
+        #[arg(long, default_value = "default")]
+        collection: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        revision: String,
     },
     /// Show generation and record counts.
     Stats,
@@ -215,6 +233,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             let mut retrieval = vec!["exact_bytes", "exact_pixels", "copy_candidates"];
             if cfg!(feature = "onnx") {
                 retrieval.push("exact_vectors");
+            }
+            if cfg!(feature = "ann") {
+                retrieval.push("ann_vectors");
             }
             output(
                 writer,
@@ -296,6 +317,33 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     return Ok(2);
                 }
             }
+            IndexCommand::BuildAnn {
+                collection,
+                model,
+                revision,
+            } => {
+                #[cfg(feature = "ann")]
+                {
+                    let manifest =
+                        openlens_core::models::ModelRegistry::new(&directory.join("models"))
+                            .verify(&model, &revision)?;
+                    let report = Index::open(&directory)?.build_ann(&collection, &manifest)?;
+                    output(writer, format, &report, |out| {
+                        writeln!(
+                            out,
+                            "Published {} ANN nodes for {} at generation {}",
+                            report.nodes, report.collection, report.generation
+                        )
+                    })?;
+                }
+                #[cfg(not(feature = "ann"))]
+                {
+                    let _ = (collection, model, revision);
+                    return Err(CliError::Capability(
+                        "ANN indexing requires an OpenLens build with --features ann".into(),
+                    ));
+                }
+            }
             IndexCommand::Stats => {
                 let stats = Index::open_read_only(&directory)?.stats()?;
                 output(writer, format, &stats, |out| {
@@ -326,17 +374,30 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             collection,
             intent,
             limit,
+            backend,
             encoder,
         } => {
             if matches!(intent, Intent::Vector) {
                 #[cfg(feature = "onnx")]
                 {
+                    use openlens_core::VectorBackend;
+
+                    let backend = match backend.unwrap_or(VectorSearchBackend::Exact) {
+                        VectorSearchBackend::Exact => VectorBackend::Exact,
+                        VectorSearchBackend::Ann if cfg!(feature = "ann") => VectorBackend::Ann,
+                        VectorSearchBackend::Ann => {
+                            return Err(CliError::Capability(
+                                "ANN search requires an OpenLens build with --features ann".into(),
+                            ));
+                        }
+                    };
                     let mut model = encoder.open(&directory)?;
-                    let result = Index::open_read_only(&directory)?.search_vectors(
+                    let result = Index::open_read_only(&directory)?.search_vectors_with(
                         &image,
                         &collection,
                         limit,
                         &mut model,
+                        backend,
                     )?;
                     output(writer, format, &result, |out| {
                         writeln!(
@@ -360,6 +421,11 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 #[cfg(not(feature = "onnx"))]
                 return Err(CliError::Capability(
                     "vector search requires an OpenLens build with --features onnx".into(),
+                ));
+            }
+            if backend.is_some() {
+                return Err(CliError::Configuration(
+                    "use --intent vector with --backend".into(),
                 ));
             }
             if encoder.model.is_some() {

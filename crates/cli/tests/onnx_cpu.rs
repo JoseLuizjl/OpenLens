@@ -140,12 +140,83 @@ fn exact_vectors_survive_restart_and_respect_collection_and_model_revision() {
     assert_eq!(different_revision["status"], "no_candidates");
     assert_eq!(different_revision["vectors_scanned"], 0);
 
+    #[cfg(feature = "ann")]
+    let (build, approximate) = {
+        let build = [
+            "index",
+            "build-ann",
+            "--model",
+            "fixture-flatten",
+            "--revision",
+            "v1",
+        ];
+        let mut approximate = limited.clone();
+        approximate.extend(["--backend", "ann"]);
+        let missing = invoke(&approximate);
+        assert_eq!(missing.status.code(), Some(4));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("no ANN snapshot"));
+        assert_eq!(success(&build)["nodes"], 3);
+        let got = success(&approximate);
+        assert_eq!(got["backend"], "ann");
+        assert_eq!(got["candidates"], top_two["candidates"]);
+
+        let mut missing_revision = incompatible.clone();
+        missing_revision.extend(["--backend", "ann"]);
+        assert_eq!(invoke(&missing_revision).status.code(), Some(4));
+
+        let mut private_ann = approximate.clone();
+        private_ann.extend(["--collection", "private"]);
+        assert_eq!(invoke(&private_ann).status.code(), Some(4));
+        let mut private_build = build.to_vec();
+        private_build.extend(["--collection", "private"]);
+        assert_eq!(success(&private_build)["nodes"], 1);
+        assert_eq!(success(&private_ann)["candidates"], visible["candidates"]);
+        (build, approximate)
+    };
+
     RgbImage::from_pixel(2, 2, Rgb([0, 0, 255]))
         .save(&dim_red)
         .unwrap();
     success(&["index", "add", dim_red.to_str().unwrap()]);
     assert_eq!(success(&search)["vectors_scanned"], 2);
     assert_eq!(success(&["index", "verify"])["integrity"], "ok");
+    #[cfg(feature = "ann")]
+    {
+        let stale = invoke(&approximate);
+        assert_eq!(stale.status.code(), Some(4));
+        assert!(String::from_utf8_lossy(&stale.stderr).contains("snapshot is stale"));
+        assert_eq!(success(&build)["nodes"], 2);
+        assert_eq!(
+            success(&approximate)["candidates"],
+            success(&limited)["candidates"]
+        );
+        assert_eq!(success(&["index", "verify"])["integrity"], "ok");
+        for graph in fs::read_dir(index.join("ann-v1")).unwrap() {
+            let path = graph.unwrap().path();
+            let mut bytes = fs::read(&path).unwrap();
+            bytes[0] ^= 1;
+            fs::write(path, bytes).unwrap();
+        }
+        for failed in [invoke(&approximate), invoke(&["index", "verify"])] {
+            assert_eq!(failed.status.code(), Some(4));
+            assert!(String::from_utf8_lossy(&failed.stderr).contains("checksum"));
+        }
+        let quarantine = sandbox.path().join("quarantine");
+        fs::create_dir(&quarantine).unwrap();
+        for graph in fs::read_dir(index.join("ann-v1")).unwrap() {
+            let graph = graph.unwrap();
+            fs::rename(graph.path(), quarantine.join(graph.file_name())).unwrap();
+        }
+        success(&build);
+        let mut private_build = build.to_vec();
+        private_build.extend(["--collection", "private"]);
+        success(&private_build);
+        assert_eq!(
+            success(&approximate)["candidates"],
+            success(&limited)["candidates"]
+        );
+        assert_eq!(success(&["index", "verify"])["integrity"], "ok");
+    }
     for record in fs::read_dir(index.join("vectors-v1")).unwrap() {
         let path = record.unwrap().path();
         let mut bytes = fs::read(&path).unwrap();
