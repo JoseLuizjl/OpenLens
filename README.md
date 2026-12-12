@@ -44,6 +44,8 @@ The [architecture overview](docs/architecture.md) describes how the pieces fit t
 
 The optional `daemon` feature provides a loopback HTTP API for the same local
 index. Setup and request examples are in the [HTTP API guide](docs/operations/api.md).
+The [browser workspace guide](apps/web/README.md) shows how to build and open
+the search interface.
 
 Optional builds support model-backed image retrieval. Use `--features onnx`
 for exact vector search or `--features ann` for collection-scoped HNSW with

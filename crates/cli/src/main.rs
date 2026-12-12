@@ -67,6 +67,9 @@ enum Command {
         host: std::net::IpAddr,
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        /// Serve a built browser workspace from this directory.
+        #[arg(long, value_name = "DIST")]
+        web_dir: Option<PathBuf>,
     },
     /// Find exact matches, perceptual copies, or nearest vectors.
     Search {
@@ -386,14 +389,18 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         Command::Models { command } => {
             models::run(command, &directory, cli.offline, writer, format)?
         }
-        Command::Serve { host, port } => {
+        Command::Serve {
+            host,
+            port,
+            web_dir,
+        } => {
             #[cfg(feature = "daemon")]
-            openlens_daemon::run(directory, (host, port).into(), |address| {
+            openlens_daemon::run(directory, (host, port).into(), web_dir, |address| {
                 eprintln!("OpenLens listening at http://{address}");
             })?;
             #[cfg(not(feature = "daemon"))]
             {
-                let _ = (host, port);
+                let _ = (host, port, web_dir);
                 return Err(CliError::Capability(
                     "serve requires an OpenLens build with --features daemon".into(),
                 ));

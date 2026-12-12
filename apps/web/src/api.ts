@@ -1,0 +1,54 @@
+import type { components, paths } from "./api.generated";
+
+export type Intent = components["schemas"]["Intent"];
+export type SearchResult = components["schemas"]["SearchResult"];
+export type ExactMatch = components["schemas"]["ExactMatch"];
+export type CopyCandidate = components["schemas"]["CopyCandidate"];
+
+type Routes = paths;
+type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
+type Capabilities = Routes["/v1/capabilities"]["get"]["responses"][200]["content"]["application/json"];
+type IndexStats = Routes["/v1/index/stats"]["get"]["responses"][200]["content"]["application/json"];
+
+export interface IndexDetails {
+  collections: Collections;
+  capabilities: Capabilities;
+  stats: IndexStats;
+}
+
+async function request<T>(path: string, options: RequestInit): Promise<T> {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const message: unknown = await response.json();
+    if (typeof message === "object" && message !== null && "error" in message) {
+      const detail = message.error;
+      if (typeof detail === "object" && detail !== null && "message" in detail && typeof detail.message === "string") {
+        throw new Error(detail.message);
+      }
+    }
+    throw new Error("The local index could not complete this request.");
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function readIndex(signal: AbortSignal): Promise<IndexDetails> {
+  const [capabilities, collections, stats] = await Promise.all([
+    request<Capabilities>("/v1/capabilities", { signal }),
+    request<Collections>("/v1/collections", { signal }),
+    request<IndexStats>("/v1/index/stats", { signal }),
+  ]);
+  return { capabilities, collections, stats };
+}
+
+export function searchImage(
+  image: File,
+  intent: Intent,
+  collection: string,
+  limit: number,
+  signal: AbortSignal,
+): Promise<SearchResult> {
+  const body = new FormData();
+  body.set("image", image);
+  const query = new URLSearchParams({ intent, collection, limit: String(limit) });
+  return request<SearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
