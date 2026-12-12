@@ -1,0 +1,40 @@
+# Local HTTP API
+
+Build the CLI with the `daemon` feature and prepare an index with the usual
+commands.
+
+```sh
+cargo build --release --locked --features daemon
+./target/release/openlens --offline --index ./data init
+./target/release/openlens --offline --index ./data index add ./images --recursive
+./target/release/openlens --offline --index ./data serve --host 127.0.0.1 --port 8080
+```
+
+The Windows executable is `target/release/openlens.exe`. The daemon prints
+the actual address to stderr. Use that numeric loopback
+address for requests. Pass `--port 0` to request a free port.
+
+```sh
+curl http://127.0.0.1:8080/v1/health
+curl http://127.0.0.1:8080/v1/collections
+curl -F 'image=@query.png' 'http://127.0.0.1:8080/v1/search?intent=copy&collection=default&limit=10'
+```
+
+The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
+`GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
+generation, match classes, and distances as the offline CLI. Each occurrence
+includes its display name and observation time. A valid no-match uses HTTP
+200 with `status: no_match`. Copy candidates remain unverified and can produce
+`status: partial`.
+
+Submit one multipart image of at most 32 MiB. Uploads have a 15-second
+deadline. The upload is read locally and its temporary file is removed after
+the query. An invalid request returns a JSON error envelope with a stable code
+and message. A busy daemon returns HTTP 429. Requests can retry when another
+operation finishes.
+
+The server is for local single-user access. It accepts loopback listeners and
+checks the HTTP host, browser origin, and fetch metadata against that
+listener. Browser calls use the same origin as the server. HTTP responses
+avoid caches, and the API exposes display names in place of filesystem paths.
+Network acquisition is disabled for this API.

@@ -44,6 +44,9 @@ The [architecture](docs/architecture.md) describes the current runtime. The
 [implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks verification and
 open work.
 
+The optional `daemon` feature provides a loopback HTTP API for the same local
+index. Setup and request examples are in the [HTTP API guide](docs/operations/api.md).
+
 Optional builds support model-backed image retrieval. Use `--features onnx`
 for exact vector search or `--features ann` for collection-scoped HNSW with
 full-precision reranking. Setup and commands are in the [local model guide](docs/operations/models.md).

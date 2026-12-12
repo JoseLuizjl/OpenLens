@@ -9,6 +9,7 @@ cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc
 
 | Direct dependency | Role | Declared license |
 |---|---|---|
+| `axum` | Loopback HTTP routing and multipart uploads | MIT |
 | `blake3` | Byte and pixel digests | CC0-1.0 or Apache-2.0 (with optional LLVM exception) |
 | `clap` | Argument parsing | MIT or Apache-2.0 |
 | `directories` | Platform-specific data locations | MIT or Apache-2.0 |
@@ -22,10 +23,10 @@ cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc
 | `serde`, `serde_json` | Configuration and result serialization | MIT or Apache-2.0 |
 | `sha2` | Verification of imported model artifacts | MIT or Apache-2.0 |
 | `thiserror` | Typed errors | MIT or Apache-2.0 |
-| `tokio` (optional) | DNS lookup in the HTTPS client's runtime | MIT |
+| `tokio` | Loopback HTTP runtime and optional DNS lookup for HTTPS downloads | MIT |
 | `usearch` (optional) | Persistent HNSW search for a collection and model revision | Apache-2.0 |
 | `walkdir` | Directory traversal | MIT or Unlicense |
-| `tempfile` | Atomic model staging and isolated test fixtures | MIT or Apache-2.0 |
+| `tempfile` | Atomic model staging, local image uploads and isolated test fixtures | MIT or Apache-2.0 |
 
 The Windows graph includes `option-ext` under MPL-2.0 and `unicode-ident` under
 MIT or Apache-2.0 together with Unicode-3.0. Include applicable dependency

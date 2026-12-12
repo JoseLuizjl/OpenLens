@@ -1,0 +1,189 @@
+openapi: 3.1.0
+info:
+  title: OpenLens Loopback API
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /v1/health:
+    get:
+      operationId: health
+      summary: Check index readiness
+      responses:
+        "200":
+          description: The index opened successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ready]
+                properties:
+                  ready: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/capabilities:
+    get:
+      operationId: capabilities
+      summary: List available search intents and upload limits
+      responses:
+        "200":
+          description: Daemon capabilities.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version, intents, max_upload_bytes, network_acquisition]
+                properties:
+                  schema_version: { const: "1.0" }
+                  intents:
+                    type: array
+                    items: { $ref: "#/components/schemas/Intent" }
+                  max_upload_bytes: { type: integer }
+                  network_acquisition: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/collections:
+    get:
+      operationId: listCollections
+      summary: List the local index collections
+      responses:
+        "200":
+          description: Sorted collection names.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/index/stats:
+    get:
+      operationId: indexStats
+      summary: Read the local index generation and counts
+      responses:
+        "200":
+          description: Index record counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version, generation, collections, assets, encodings, occurrences]
+                properties:
+                  schema_version: { type: integer }
+                  generation: { type: integer }
+                  collections: { type: integer }
+                  assets: { type: integer }
+                  encodings: { type: integer }
+                  occurrences: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/search:
+    post:
+      operationId: searchImage
+      summary: Search a collection with an uploaded image
+      parameters:
+        - in: query
+          name: collection
+          schema: { type: string, default: default }
+        - in: query
+          name: intent
+          schema:
+            $ref: "#/components/schemas/Intent"
+            default: exact
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              additionalProperties: false
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Identity matches and unverified copy candidates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: Request, origin, coverage, or index error.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+  schemas:
+    Intent:
+      type: string
+      enum: [exact, copy]
+    MatchType:
+      type: string
+      enum: [exact_bytes, exact_pixels, copy_candidate]
+    Occurrence:
+      type: object
+      required: [display_name, observed_at, match_type]
+      properties:
+        display_name: { type: [string, "null"] }
+        observed_at: { type: string }
+        match_type: { $ref: "#/components/schemas/MatchType" }
+    ExactMatch:
+      type: object
+      required: [asset_id, match_type, width, height, confidence, occurrence_count, occurrences]
+      properties:
+        asset_id: { type: string }
+        match_type: { $ref: "#/components/schemas/MatchType" }
+        width: { type: integer }
+        height: { type: integer }
+        confidence: { type: [number, "null"] }
+        occurrence_count: { type: integer }
+        occurrences:
+          type: array
+          items: { $ref: "#/components/schemas/Occurrence" }
+    CopyCandidate:
+      type: object
+      required: [asset_id, match_type, verification, confidence, scores, example_occurrence]
+      properties:
+        asset_id: { type: string }
+        match_type: { $ref: "#/components/schemas/MatchType" }
+        verification: { const: unverified }
+        confidence: { type: [number, "null"] }
+        scores:
+          type: object
+          required: [pdq_hamming, phash_hamming, dhash_hamming]
+          description: Lower Hamming distances indicate closer fingerprints.
+          properties:
+            pdq_hamming: { type: integer, minimum: 0, maximum: 256 }
+            phash_hamming: { type: integer, minimum: 0, maximum: 64 }
+            dhash_hamming: { type: integer, minimum: 0, maximum: 64 }
+        example_occurrence: { $ref: "#/components/schemas/Occurrence" }
+    SearchResult:
+      type: object
+      required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]
+      properties:
+        schema_version: { const: "1.0" }
+        status: { type: string, enum: [match, no_match, partial] }
+        collection: { type: string }
+        generation: { type: integer }
+        intent: { $ref: "#/components/schemas/Intent" }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/ExactMatch" }
+        related:
+          type: array
+          items: { $ref: "#/components/schemas/CopyCandidate" }
+        degraded_capabilities:
+          type: array
+          items: { type: string }
+        elapsed_ms: { type: number, minimum: 0 }

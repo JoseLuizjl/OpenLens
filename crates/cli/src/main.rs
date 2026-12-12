@@ -61,6 +61,13 @@ enum Command {
         #[command(subcommand)]
         command: models::ModelCommand,
     },
+    /// Serve the loopback HTTP API.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+    },
     /// Find exact matches, perceptual copies, or nearest vectors.
     Search {
         image: PathBuf,
@@ -172,6 +179,9 @@ enum CliError {
     Core(#[from] openlens_core::Error),
     #[error(transparent)]
     Model(#[from] ModelError),
+    #[cfg(feature = "daemon")]
+    #[error(transparent)]
+    Server(#[from] openlens_daemon::ServerError),
     #[error("{0}")]
     Capability(String),
     #[error("cannot write output: {0}")]
@@ -196,6 +206,10 @@ fn main() -> ExitCode {
                 CliError::Model(ModelError::Network(_)) => 5,
                 CliError::Model(ModelError::NotInstalled { .. }) | CliError::Capability(_) => 3,
                 CliError::Model(_) => 4,
+                #[cfg(feature = "daemon")]
+                CliError::Server(openlens_daemon::ServerError::NonLoopback) => 2,
+                #[cfg(feature = "daemon")]
+                CliError::Server(_) => 4,
                 CliError::Configuration(_) | CliError::Core(_) => 2,
                 _ => 1,
             })
@@ -371,6 +385,19 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         },
         Command::Models { command } => {
             models::run(command, &directory, cli.offline, writer, format)?
+        }
+        Command::Serve { host, port } => {
+            #[cfg(feature = "daemon")]
+            openlens_daemon::run(directory, (host, port).into(), |address| {
+                eprintln!("OpenLens listening at http://{address}");
+            })?;
+            #[cfg(not(feature = "daemon"))]
+            {
+                let _ = (host, port);
+                return Err(CliError::Capability(
+                    "serve requires an OpenLens build with --features daemon".into(),
+                ));
+            }
         }
         Command::Search {
             image,

@@ -1,0 +1,234 @@
+mod http_error;
+mod search;
+
+use std::io;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use openlens_core::{Index, IndexStats};
+use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use http_error::ApiError;
+
+const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MULTIPART_BODY: usize = MAX_UPLOAD_BYTES + 64 * 1024;
+const ACTIVE_REQUESTS: usize = 2;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error("the server requires a loopback listener")]
+    NonLoopback,
+    #[error(transparent)]
+    Index(#[from] openlens_core::Error),
+    #[error("local HTTP server: {0}")]
+    Io(#[from] io::Error),
+}
+
+pub fn run(
+    index_directory: PathBuf,
+    address: SocketAddr,
+    ready: impl FnOnce(SocketAddr),
+) -> Result<(), ServerError> {
+    if !address.ip().is_loopback() {
+        return Err(ServerError::NonLoopback);
+    }
+    Index::open_read_only(&index_directory)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(ACTIVE_REQUESTS)
+        .build()?;
+    runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let address = listener.local_addr()?;
+        let state = ApiState::new(index_directory, address);
+        let app = Router::new()
+            .route("/v1/health", get(health))
+            .route("/v1/capabilities", get(capabilities))
+            .route("/v1/collections", get(collections))
+            .route("/v1/index/stats", get(index_stats))
+            .route("/v1/search", post(search::search))
+            .route("/v1/openapi.yaml", get(openapi))
+            .fallback(not_found)
+            .method_not_allowed_fallback(method_not_allowed)
+            .layer(DefaultBodyLimit::max(MAX_MULTIPART_BODY))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                enforce_origin,
+            ))
+            .with_state(state);
+        ready(address);
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                if let Err(error) = tokio::signal::ctrl_c().await {
+                    eprintln!("Failed to register the server shutdown signal: {error}");
+                }
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+#[derive(Clone)]
+struct ApiState {
+    index_directory: Arc<PathBuf>,
+    authority: Arc<str>,
+    default_authority: Option<Arc<str>>,
+    origin: Arc<str>,
+    slots: Arc<Semaphore>,
+}
+
+impl ApiState {
+    fn new(index_directory: PathBuf, address: SocketAddr) -> Self {
+        let authority = address.to_string();
+        let default_authority: Option<Arc<str>> = (address.port() == 80)
+            .then(|| authority.strip_suffix(":80").unwrap().to_owned().into());
+        Self {
+            index_directory: Arc::new(index_directory),
+            origin: format!(
+                "http://{}",
+                default_authority.as_deref().unwrap_or(&authority)
+            )
+            .into(),
+            authority: authority.into(),
+            default_authority,
+            slots: Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
+        }
+    }
+
+    fn reserve(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        self.slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::busy())
+    }
+
+    async fn index<T: Send + 'static>(
+        &self,
+        slot: OwnedSemaphorePermit,
+        action: impl FnOnce(&mut Index) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let directory = Arc::clone(&self.index_directory);
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let mut index = Index::open_read_only(&directory).map_err(ApiError::index)?;
+            action(&mut index)
+        })
+        .await
+        .map_err(|_| ApiError::index_unavailable())?
+    }
+}
+
+async fn enforce_origin(State(state): State<ApiState>, request: Request, next: Next) -> Response {
+    let mut response = if has_local_origin(request.headers(), &state) {
+        next.run(request).await
+    } else {
+        ApiError::forbidden_origin().into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+fn has_local_origin(headers: &HeaderMap, state: &ApiState) -> bool {
+    let hosts = headers.get_all(header::HOST);
+    let mut hosts = hosts.iter();
+    let Some(host) = hosts.next() else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || (host != state.authority.as_ref()
+            && state
+                .default_authority
+                .as_deref()
+                .is_none_or(|authority| host != authority))
+    {
+        return false;
+    }
+    let origins = headers.get_all(header::ORIGIN);
+    let mut origins = origins.iter();
+    if origins
+        .next()
+        .is_some_and(|origin| origin != state.origin.as_ref())
+        || origins.next().is_some()
+    {
+        return false;
+    }
+    let sites = headers.get_all("sec-fetch-site");
+    let mut sites = sites.iter();
+    !sites
+        .next()
+        .is_some_and(|site| site != "same-origin" && site != "none")
+        && sites.next().is_none()
+}
+
+#[derive(Serialize)]
+struct Health {
+    ready: bool,
+}
+
+async fn health(State(state): State<ApiState>) -> Result<Json<Health>, ApiError> {
+    state
+        .index(state.reserve()?, |_| Ok(Json(Health { ready: true })))
+        .await
+}
+
+#[derive(Serialize)]
+struct Capabilities {
+    schema_version: &'static str,
+    intents: [&'static str; 2],
+    max_upload_bytes: usize,
+    network_acquisition: bool,
+}
+
+async fn capabilities() -> Json<Capabilities> {
+    Json(Capabilities {
+        schema_version: "1.0",
+        intents: ["exact", "copy"],
+        max_upload_bytes: MAX_UPLOAD_BYTES,
+        network_acquisition: false,
+    })
+}
+
+async fn collections(State(state): State<ApiState>) -> Result<Json<Vec<String>>, ApiError> {
+    state
+        .index(state.reserve()?, |index| {
+            index.collections().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+async fn index_stats(State(state): State<ApiState>) -> Result<Json<IndexStats>, ApiError> {
+    state
+        .index(state.reserve()?, |index| {
+            index.stats().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+async fn openapi() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/yaml")],
+        include_str!("../openapi.yaml"),
+    )
+}
+
+async fn not_found() -> ApiError {
+    ApiError::not_found()
+}
+
+async fn method_not_allowed() -> ApiError {
+    ApiError::method_not_allowed()
+}

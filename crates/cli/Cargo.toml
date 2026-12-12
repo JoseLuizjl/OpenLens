@@ -9,6 +9,7 @@ repository.workspace = true
 
 [features]
 ann = ["openlens-core/ann", "onnx"]
+daemon = ["dep:openlens-daemon"]
 model-download = ["openlens-core/model-download"]
 onnx = ["openlens-core/onnx"]
 
@@ -16,6 +17,7 @@ onnx = ["openlens-core/onnx"]
 clap.workspace = true
 directories.workspace = true
 openlens-core = { path = "../core", version = "0.1.0" }
+openlens-daemon = { path = "../daemon", version = "0.1.0", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

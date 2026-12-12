@@ -1,0 +1,16 @@
+[package]
+name = "openlens-daemon"
+description = "Loopback HTTP server for OpenLens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum.workspace = true
+openlens-core = { path = "../core", version = "0.1.0" }
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "sync", "time"] }

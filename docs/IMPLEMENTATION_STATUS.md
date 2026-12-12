@@ -29,7 +29,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | FR-19 | Duplicate management | in_progress | Exact occurrences retained. Family management and export pending |
 | FR-20 | Result explanation | in_progress | Exact match class, observations and unverified vector scores. Alignment and source evidence pending |
 | FR-21 | Index/model administration | in_progress | Init, stats, integrity, schema migrations, and local or explicit HTTPS model installation tested. Backup and optimization pending |
-| FR-22 | User interfaces | in_progress | Initial native CLI. Axum, OpenAPI and connected web app pending |
+| FR-22 | User interfaces | in_progress | Native CLI, loopback image search and OpenAPI tested. Browser integration and job events remain pending |
 | FR-23 | Filters | in_progress | Local collection scope including ANN snapshots. Additional filters and pagination pending |
 | FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
 | FR-25 | Open-set rejection | in_progress | Exact no-match. Calibrated rejection and hard negatives pending |
@@ -45,7 +45,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | 1. Classical core | verified | Offline exact and copy searches, persistent fingerprint vectors and schema migration. CI passed on Windows, Linux and macOS at `f845bd4`. Merged at `a471463` |
 | 2. Neural core | in_progress | Registry, CPU inference, exact and ANN vector retrieval, fixture parity, and explicit artifact downloads. Real copy and semantic encoder verification pending |
 | 3. Hybrid retrieval | in_progress | Perceptual and neural copy candidates fused in one index snapshot. Instance retrieval, regional verification and held-out rejection remain pending |
-| 4. Interfaces | not_started | API and browser E2E with real index and job events |
+| 4. Interfaces | in_progress | Loopback exact and copy API tested against a CLI-created index. Browser and job event verification remains pending |
 | 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
 | 6. Web and provenance | not_started | Policy and provenance fixture tests, opt-in crawl |
 | 7. Scaling | not_started | Consistent snapshots, compaction/recovery and quality/resource measurements |
@@ -55,6 +55,12 @@ an implementation and executed tests. A partially implemented requirement stays
 | 11. Distributed extension | deferred_with_reason | Establish a measured need beyond the single-node design first |
 
 ## Current verification
+
+The [loopback HTTP API](operations/api.md) passed its Windows end-to-end test
+against an index created by the CLI. The test checked canonical asset IDs,
+exact and copy responses, collection isolation, no-match, invalid input,
+the 32 MiB upload limit, and rejection of foreign origins and non-loopback
+listeners. Private filesystem paths are omitted from HTTP results.
 
 On Windows x64 with Rust 1.100.0, `cargo fmt --all -- --check`,
 `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, and
