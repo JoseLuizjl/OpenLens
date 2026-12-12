@@ -33,6 +33,3 @@ the references alongside image metadata. Exact vector search reads the
 compatible segments for one collection and returns ranked candidates.
 The optional ANN backend loads a graph for the same collection, model space,
 and generation, then reranks a bounded shortlist against the original vectors.
-
-The [implementation ledger](IMPLEMENTATION_STATUS.md) tracks real encoder
-verification, the shared daemon, and expanded media and acquisition support.
