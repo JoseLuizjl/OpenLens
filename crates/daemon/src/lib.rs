@@ -1,4 +1,5 @@
 mod http_error;
+mod preview;
 mod search;
 mod static_site;
 
@@ -71,6 +72,7 @@ pub fn run(
             .route("/v1/capabilities", get(capabilities))
             .route("/v1/collections", get(collections))
             .route("/v1/index/stats", get(index_stats))
+            .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
             .route("/v1/openapi.yaml", get(openapi))
             .fallback(not_found)
