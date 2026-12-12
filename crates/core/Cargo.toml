@@ -9,6 +9,7 @@ repository.workspace = true
 
 [features]
 ann = ["onnx", "dep:usearch"]
+model-download = ["dep:reqwest", "dep:robotstxt", "dep:tokio"]
 onnx = ["dep:ort"]
 
 [dependencies]
@@ -17,11 +18,14 @@ image.workspace = true
 imghash.workspace = true
 ort = { workspace = true, optional = true }
 pdq-rs.workspace = true
+reqwest = { workspace = true, optional = true }
+robotstxt = { workspace = true, optional = true }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 usearch = { workspace = true, optional = true }
 walkdir.workspace = true

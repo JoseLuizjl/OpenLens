@@ -9,6 +9,7 @@ repository.workspace = true
 
 [features]
 ann = ["openlens-core/ann", "onnx"]
+model-download = ["openlens-core/model-download"]
 onnx = ["openlens-core/onnx"]
 
 [dependencies]
