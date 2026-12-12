@@ -151,6 +151,9 @@ return these candidates with status `partial` even if its source is absent.
 An empty vector route reports missing coverage. Calibration and copy acceptance
 thresholds require a held-out evaluation.
 
+The [copy ranking smoke benchmark](../../benchmarks/results/hybrid-smoke-windows.md)
+records the comparison with the generated ONNX fixture.
+
 ## Approximate vector retrieval
 
 Build with `cargo build --release --locked --features ann`. The ANN feature
