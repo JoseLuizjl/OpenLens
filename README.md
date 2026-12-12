@@ -40,8 +40,9 @@ The index stores fingerprints, dimensions, local paths, and observation times.
 Keep the data directory private if the paths identify sensitive material. Search
 queries are processed in memory. GIF search uses the decoded first frame.
 
-The [implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks supported
-behavior, test evidence, and open work.
+The [architecture](docs/architecture.md) describes the current runtime. The
+[implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks verification and
+open work.
 
 See [local models](docs/operations/models.md) for the manifest format, offline
 artifact verification, and CPU inference.
