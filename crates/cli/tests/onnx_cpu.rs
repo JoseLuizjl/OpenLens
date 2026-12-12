@@ -12,6 +12,92 @@ const MANIFEST: &str = include_str!("../../../fixtures/onnx/flatten.json");
 
 #[test]
 #[ignore = "requires the local CPU library named by OPENLENS_TEST_ONNX_RUNTIME"]
+fn pillow_profiles_match_reference_rgb_through_onnx() {
+    let runtime = PathBuf::from(std::env::var_os("OPENLENS_TEST_ONNX_RUNTIME").unwrap());
+    let sandbox = tempfile::tempdir().unwrap();
+    let index = sandbox.path().join("index");
+    let artifact = sandbox.path().join("flatten.onnx");
+    let manifest = sandbox.path().join("model.json");
+    let image = sandbox.path().join("query.png");
+    fs::write(&artifact, GRAPH).unwrap();
+    let golden: Vec<Value> =
+        serde_json::from_str(include_str!("../../../fixtures/onnx/pillow_resize.json")).unwrap();
+    let mut metadata: Value = serde_json::from_str(MANIFEST).unwrap();
+
+    let models = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&index)
+            .args(["--offline", "--format", "json", "models"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    for (case, field, profile, revision) in [
+        (
+            &golden[1],
+            "bilinear",
+            "pillow_bilinear_stretch",
+            "pillow-bilinear",
+        ),
+        (
+            &golden[3],
+            "bicubic",
+            "pillow_bicubic_center_crop",
+            "pillow-bicubic",
+        ),
+    ] {
+        let [width, height]: [u32; 2] = serde_json::from_value(case["source"].clone()).unwrap();
+        let pixels: Vec<u8> = serde_json::from_value(case["pixels"].clone()).unwrap();
+        RgbImage::from_raw(width, height, pixels)
+            .unwrap()
+            .save(&image)
+            .unwrap();
+        metadata["revision"] = json!(revision);
+        metadata["preprocessing"]["resize"] = json!(profile);
+        metadata["preprocessing"]["version"] = json!(revision);
+        fs::write(&manifest, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        models(&[
+            "install",
+            "--manifest",
+            manifest.to_str().unwrap(),
+            "--artifact",
+            artifact.to_str().unwrap(),
+        ]);
+        let encoded = models(&[
+            "embed",
+            "fixture-flatten",
+            "--revision",
+            revision,
+            "--image",
+            image.to_str().unwrap(),
+            "--runtime",
+            runtime.to_str().unwrap(),
+        ]);
+        let values: Vec<f32> = serde_json::from_value(encoded["embedding"].clone()).unwrap();
+        let reference: Vec<u8> = serde_json::from_value(case[field].clone()).unwrap();
+        let expected: Vec<_> = (0..3)
+            .flat_map(|channel| {
+                reference
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(move |pixel| f32::from(pixel[channel]) / 255.0)
+            })
+            .collect();
+        assert_eq!(values, expected, "{profile}");
+    }
+}
+
+#[test]
+#[ignore = "requires the local CPU library named by OPENLENS_TEST_ONNX_RUNTIME"]
 fn exact_vectors_survive_restart_and_respect_collection_and_model_revision() {
     let runtime = PathBuf::from(std::env::var_os("OPENLENS_TEST_ONNX_RUNTIME").unwrap());
     let sandbox = tempfile::tempdir().unwrap();

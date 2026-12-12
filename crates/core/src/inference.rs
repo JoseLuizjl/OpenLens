@@ -215,12 +215,21 @@ fn image_tensor(
     else {
         return Err(contract("expected an image preprocessing contract"));
     };
-    let rgb = DynamicImage::ImageRgb8(image.to_rgb8());
+    let rgb = image.to_rgb8();
     let image = match resize {
-        ImageResize::BilinearStretch => rgb.resize_exact(width, height, FilterType::Triangle),
-        ImageResize::BicubicCenterCrop => rgb.resize_to_fill(width, height, FilterType::CatmullRom),
-    }
-    .into_rgb8();
+        ImageResize::BilinearStretch => DynamicImage::ImageRgb8(rgb)
+            .resize_exact(width, height, FilterType::Triangle)
+            .into_rgb8(),
+        ImageResize::BicubicCenterCrop => DynamicImage::ImageRgb8(rgb)
+            .resize_to_fill(width, height, FilterType::CatmullRom)
+            .into_rgb8(),
+        ImageResize::PillowBilinearStretch => {
+            crate::pillow_resize::bilinear_stretch(&rgb, width, height)
+        }
+        ImageResize::PillowBicubicCenterCrop => {
+            crate::pillow_resize::bicubic_center_crop(&rgb, width, height)
+        }
+    };
     let pixels = image.as_raw().as_chunks::<3>().0;
     let mut samples = Vec::with_capacity(image.as_raw().len());
     let normalize = |pixel: &[u8; 3], channel: usize| {

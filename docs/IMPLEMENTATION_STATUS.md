@@ -135,6 +135,9 @@ real CLI downloaded the 118-byte generated ONNX fixture, verified it offline,
 and refused to publish a revision with the wrong SHA-256. The reproduction
 uses the manifest source documented in the [model guide](operations/models.md).
 
-Next, finish the reference resize profiles and run parity against approved
-checkpoints when available. Large weights and datasets require explicit
+Both reference RGB resize profiles matched all 12 independent Pillow 12.0.0
+golden cases byte for byte. The real ONNX CLI reproduced both profiles on
+Windows and the existing exact and ANN integration tests passed in the same
+test run. Approved copy and semantic checkpoints are still required to
+measure real encoder parity. Large weights and datasets require explicit
 authorization. FFmpeg was absent from PATH.
