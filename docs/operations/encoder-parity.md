@@ -26,7 +26,7 @@ Generate the reference embeddings with the original model and preprocessing in
 a pinned CPU environment. Record versions, model provenance, fixture licenses
 and the intended interpolation and postprocessing with the reference. Set
 tolerances before running the comparison. The runner checks every image hash
-and compares each output with its reference vector. It reports the worst
+and compares each output and reference at the graph's float32 precision. It reports the worst
 absolute error, lowest cosine similarity, and lowest neighborhood recall
 across fixtures. Both neighborhood rankings use the representation's native
 metric, with relative image paths as the tie breaker. Use nonzero vectors so

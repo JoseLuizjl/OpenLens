@@ -7,12 +7,14 @@ import subprocess
 import sys
 import tempfile
 
-from encoder_parity import sha256
+from encoder_parity import sha256, vector
 from exact_smoke import invoke
 from vector_smoke import FIXTURES, rgb_vector, write_rgb
 
 
 def smoke(binary, runtime, root):
+    if vector([3.4028235e38], 1) != (float.fromhex("0x1.fffffep+127"),):
+        raise RuntimeError("the largest finite float32 failed to round-trip through JSON")
     index = root / "index"
     invoke(binary, index, "init")
     manifest_path = FIXTURES / "flatten.json"

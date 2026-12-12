@@ -6,13 +6,11 @@ import json
 import math
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 
 from exact_smoke import invoke
-
-F32_MAX = float.fromhex("0x1.fffffep+127")
-
 
 def sha256(path):
     with path.open("rb") as stream:
@@ -22,9 +20,13 @@ def sha256(path):
 def vector(values, dimensions):
     if not isinstance(values, list) or len(values) != dimensions:
         raise ValueError(f"expected an embedding of {dimensions} values")
-    if any(type(value) not in (int, float) or not -F32_MAX <= value <= F32_MAX for value in values):
-        raise ValueError("embedding values must be finite and within the float32 range")
-    return values
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
+        raise ValueError("embedding values must be finite numbers")
+    encoding = struct.Struct(f"<{dimensions}f")
+    try:
+        return encoding.unpack(encoding.pack(*values))
+    except OverflowError as error:
+        raise ValueError("embedding value exceeds the float32 range") from error
 
 
 def cosine(left, right):
