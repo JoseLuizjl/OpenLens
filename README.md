@@ -43,5 +43,5 @@ queries are processed in memory. GIF search uses the decoded first frame.
 The [implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks supported
 behavior, test evidence, and open work.
 
-See [local model artifacts](docs/operations/models.md) for the manifest format
-and the offline install and verification commands.
+See [local models](docs/operations/models.md) for the manifest format, offline
+artifact verification, and CPU inference.

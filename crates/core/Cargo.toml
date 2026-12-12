@@ -7,10 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+onnx = ["dep:ort"]
+
 [dependencies]
 blake3.workspace = true
 image.workspace = true
 imghash.workspace = true
+ort = { workspace = true, optional = true }
 pdq-rs.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

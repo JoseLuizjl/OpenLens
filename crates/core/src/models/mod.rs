@@ -127,6 +127,41 @@ impl ModelRegistry {
     }
 
     pub fn verify(&self, id: &str, revision: &str) -> Result<ModelManifest, ModelError> {
+        let (directory, manifest) = self.installed_manifest(id, revision)?;
+        check_artifact(&manifest, &directory.join(ARTIFACT_NAME), None)?;
+        Ok(manifest)
+    }
+
+    #[cfg(feature = "onnx")]
+    pub(crate) fn read_verified_artifact(
+        &self,
+        id: &str,
+        revision: &str,
+        limit: u64,
+    ) -> Result<(ModelManifest, Vec<u8>), ModelError> {
+        let (directory, manifest) = self.installed_manifest(id, revision)?;
+        let capacity = usize::try_from(manifest.artifact.size_bytes)
+            .ok()
+            .filter(|capacity| *capacity as u64 <= limit)
+            .ok_or_else(|| {
+                ModelError::Integrity(format!(
+                    "artifact exceeds the in-memory runtime limit of {limit} bytes"
+                ))
+            })?;
+        let mut graph = Vec::new();
+        graph.try_reserve_exact(capacity).map_err(|error| {
+            ModelError::Integrity(format!("cannot allocate model buffer: {error}"))
+        })?;
+        let path = directory.join(ARTIFACT_NAME);
+        check_artifact(&manifest, &path, Some((&path, &mut graph)))?;
+        Ok((manifest, graph))
+    }
+
+    fn installed_manifest(
+        &self,
+        id: &str,
+        revision: &str,
+    ) -> Result<(PathBuf, ModelManifest), ModelError> {
         validate_component(id)?;
         validate_component(revision)?;
         let directory = self.revision_dir(id, revision);
@@ -145,8 +180,7 @@ impl ModelRegistry {
                 "manifest identity disagrees with its registry path".into(),
             ));
         }
-        check_artifact(&manifest, &directory.join(ARTIFACT_NAME), None)?;
-        Ok(manifest)
+        Ok((directory, manifest))
     }
 
     fn model_dir(&self, id: &str) -> PathBuf {
@@ -187,7 +221,7 @@ fn read_manifest(path: &Path) -> Result<ModelManifest, ModelError> {
 fn check_artifact(
     manifest: &ModelManifest,
     path: &Path,
-    mut destination: Option<(&Path, &mut File)>,
+    mut destination: Option<(&Path, &mut dyn Write)>,
 ) -> Result<(), ModelError> {
     let file = regular_file(path)?;
     let expected = manifest.artifact.size_bytes;

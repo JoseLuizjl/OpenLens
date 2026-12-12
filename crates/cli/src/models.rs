@@ -23,6 +23,16 @@ pub(super) enum ModelCommand {
         #[arg(long)]
         revision: String,
     },
+    /// Encode an image with a checked local model and an explicitly selected CPU runtime.
+    Embed {
+        id: String,
+        #[arg(long)]
+        revision: String,
+        #[arg(long, value_name = "FILE")]
+        image: PathBuf,
+        #[arg(long, value_name = "LIBRARY")]
+        runtime: PathBuf,
+    },
 }
 
 pub(super) fn run(
@@ -67,6 +77,40 @@ pub(super) fn run(
             output(writer, format, &verified, |out| {
                 writeln!(out, "Verified artifact for {id}@{revision}")
             })?;
+        }
+        ModelCommand::Embed {
+            id,
+            revision,
+            image,
+            runtime,
+        } => {
+            #[cfg(feature = "onnx")]
+            {
+                use openlens_core::inference::{InferenceError, OnnxImageEncoder};
+
+                let embedding = OnnxImageEncoder::open(&registry, &id, &revision, &runtime)
+                    .and_then(|mut encoder| encoder.encode(&image))
+                    .map_err(|error| match error {
+                        InferenceError::Registry(error) => CliError::Model(error),
+                        InferenceError::Image(error) => CliError::Core(error),
+                        error => CliError::Capability(error.to_string()),
+                    })?;
+                output(writer, format, &embedding, |out| {
+                    writeln!(
+                        out,
+                        "Encoded {} values with {id}@{revision} on CPU in {:.3} ms",
+                        embedding.embedding.len(),
+                        embedding.elapsed_ms
+                    )
+                })?;
+            }
+            #[cfg(not(feature = "onnx"))]
+            {
+                let _ = (id, revision, image, runtime);
+                return Err(CliError::Capability(
+                    "ONNX CPU inference requires an OpenLens build with --features onnx".into(),
+                ));
+            }
         }
     }
     Ok(())

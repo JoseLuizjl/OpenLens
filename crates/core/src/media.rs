@@ -8,8 +8,8 @@ use crate::perceptual::BinaryFingerprints;
 use crate::{Error, Result};
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_SIDE: u32 = 8192;
-const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_SIDE: u32 = 8192;
+pub(crate) const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_DECODER_ALLOCATION: u64 = 160 * 1024 * 1024;
 const PIXEL_DOMAIN: &[u8] = b"openlens:rgba16le-orientation-v1\0";
 
@@ -30,6 +30,15 @@ pub(crate) enum FingerprintMode {
 }
 
 pub(crate) fn fingerprint_file(path: &Path, mode: FingerprintMode) -> Result<Fingerprints> {
+    fingerprint(&read_image_bytes(path)?, mode)
+}
+
+#[cfg(feature = "onnx")]
+pub(crate) fn read_decoded_image(path: &Path) -> Result<DynamicImage> {
+    decode(&read_image_bytes(path)?)
+}
+
+fn read_image_bytes(path: &Path) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
     if !metadata.is_file() {
         return Err(Error::InvalidInput("image must be a regular file".into()));
@@ -45,10 +54,10 @@ pub(crate) fn fingerprint_file(path: &Path, mode: FingerprintMode) -> Result<Fin
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| Error::io(path, error))?;
-    fingerprint(&bytes, mode)
+    Ok(bytes)
 }
 
-fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
+fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(Error::InvalidInput(
             "image exceeds the 32 MiB input limit".into(),
@@ -82,6 +91,11 @@ fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
     let orientation = decoder.orientation()?;
     let mut decoded = DynamicImage::from_decoder(decoder)?;
     decoded.apply_orientation(orientation);
+    Ok(decoded)
+}
+
+fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
+    let decoded = decode(bytes)?;
     let binary = match mode {
         FingerprintMode::Exact => None,
         FingerprintMode::Index => Some(BinaryFingerprints::from_image(&decoded, false)?),

@@ -29,6 +29,14 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+      - name: Verify CPU inference with ONNX Runtime
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/openlens-ort" onnxruntime==1.32.0
+          runtime=$(find "$RUNNER_TEMP/openlens-ort/onnxruntime/capi" -name 'libonnxruntime.so.*' -type f -print -quit)
+          test -n "$runtime"
+          OPENLENS_TEST_ONNX_RUNTIME="$runtime" cargo test --workspace --all-features --locked -- --include-ignored

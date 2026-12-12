@@ -43,7 +43,7 @@ an implementation and executed tests. A partially implemented requirement stays
 |---|---|---|
 | 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
 | 1. Classical core | verified | Offline exact and copy searches, persistent fingerprint vectors and schema migration. CI passed on Windows, Linux and macOS at `f845bd4`. Merged at `a471463` |
-| 2. Neural core | in_progress | Local artifact registry tested. CPU inference, SSCD and semantic encoder parity, exact and ANN comparison pending |
+| 2. Neural core | in_progress | Registry merged at `112a882`. CPU inference verified with a generated graph. Real encoder parity and exact/ANN retrieval pending |
 | 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
 | 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
@@ -88,7 +88,12 @@ listing, and SHA-256 verification. Two CLI tests passed on Windows. They
 covered a digest mismatch after installation, a failed import followed by a
 successful retry, an immutable revision conflict, and malformed manifests.
 
-Next, load a trusted local ONNX Runtime library, execute a generated graph to
-verify CPU tensor handling, and integrate the first real encoder once its
-checkpoint and license are approved. Model and dataset acquisition remain
-opt-in. FFmpeg was absent from the current PATH.
+The optional `onnx` build ran the real `models install` and `models embed`
+commands on Windows using ONNX Runtime 1.32.0. The test checked all 12 expected
+values from known RGB pixels and rejected a manifest with the wrong embedding
+shape. The model fixture is a generated 118-byte Flatten graph. This verifies
+the CPU path and tensor contract with a synthetic model.
+
+Next, integrate the exact vector reference index and prepare checkpoint
+preprocessing and parity checks. Approved encoder weights and dataset
+acquisition remain opt-in. FFmpeg was absent from the current PATH.

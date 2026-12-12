@@ -1,4 +1,6 @@
 mod index;
+#[cfg(feature = "onnx")]
+pub mod inference;
 mod media;
 pub mod models;
 mod perceptual;

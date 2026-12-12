@@ -6,6 +6,27 @@ use serde_json::{Value, json};
 
 const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+#[cfg(not(feature = "onnx"))]
+#[test]
+fn inference_reports_optional_build_support() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let output = invoke(
+        sandbox.path(),
+        &[
+            "embed",
+            "fixture",
+            "--revision",
+            "v1",
+            "--image",
+            "query.png",
+            "--runtime",
+            "onnxruntime.dll",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--features onnx"));
+}
+
 fn invoke(index: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_openlens"))
         .arg("--index")
