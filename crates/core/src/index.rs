@@ -9,15 +9,17 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
+use crate::vectors::{self, VectorWrite};
 use crate::{Error, Result};
 
 const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
     pub(crate) connection: Connection,
+    pub(crate) directory: PathBuf,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -116,7 +118,10 @@ impl Index {
             Connection::open_with_flags(&path, flags.union(OpenFlags::SQLITE_OPEN_NOFOLLOW))?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            directory: resolved,
+        })
     }
 
     pub fn create_collection(&mut self, name: &str) -> Result<bool> {
@@ -159,6 +164,42 @@ impl Index {
         collection: &str,
         recursive: bool,
     ) -> Result<IngestReport> {
+        self.ingest_images(path, collection, recursive, |path| {
+            Ok((fingerprint_file(path, FingerprintMode::Index)?, None))
+        })
+    }
+
+    #[cfg(feature = "onnx")]
+    pub fn ingest_vectors(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        recursive: bool,
+        encoder: &mut crate::inference::OnnxImageEncoder,
+    ) -> Result<IngestReport> {
+        use crate::media::{decode, fingerprint_decoded, read_image_bytes};
+
+        let space = vectors::VectorSpace::from_manifest(encoder.manifest())?;
+        self.connection.pragma_update(None, "synchronous", "FULL")?;
+        self.ingest_images(path, collection, recursive, |path| {
+            let bytes = read_image_bytes(path)?;
+            let image = decode(&bytes)?;
+            let values = encoder
+                .encode_pixels(&image)
+                .map_err(|error| Error::InvalidInput(error.to_string()))?;
+            let fingerprints = fingerprint_decoded(&bytes, image, FingerprintMode::Index)?;
+            let vector = VectorWrite::new(&space, values)?;
+            Ok((fingerprints, Some(vector)))
+        })
+    }
+
+    fn ingest_images<'a>(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        recursive: bool,
+        mut analyze: impl FnMut(&Path) -> Result<(Fingerprints, Option<VectorWrite<'a>>)>,
+    ) -> Result<IngestReport> {
         require_collection(&self.connection, collection)?;
         let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
         if !metadata.is_file() && !metadata.is_dir() {
@@ -169,7 +210,7 @@ impl Index {
         let root = fs::canonicalize(path).map_err(|error| Error::io(path, error))?;
         let mut report = IngestReport::default();
         if metadata.is_file() {
-            self.ingest_file(&root, collection, &mut report)?;
+            self.ingest_file(&root, collection, &mut report, &mut analyze)?;
             return Ok(report);
         }
 
@@ -185,7 +226,7 @@ impl Index {
                 Ok(entry) if entry.file_type().is_file() && has_image_extension(entry.path()) => {
                     match fs::canonicalize(entry.path()) {
                         Ok(path) if path.starts_with(&root) => {
-                            self.ingest_file(&path, collection, &mut report)?
+                            self.ingest_file(&path, collection, &mut report, &mut analyze)?
                         }
                         Ok(_) => report.failure(
                             entry.path(),
@@ -202,19 +243,20 @@ impl Index {
         Ok(report)
     }
 
-    fn ingest_file(
+    fn ingest_file<'a>(
         &mut self,
         path: &Path,
         collection: &str,
         report: &mut IngestReport,
+        analyze: &mut impl FnMut(&Path) -> Result<(Fingerprints, Option<VectorWrite<'a>>)>,
     ) -> Result<()> {
         let Some(path_string) = path.to_str() else {
             report.failure(path, "file path is not valid Unicode".into());
             return Ok(());
         };
-        match fingerprint_file(path, FingerprintMode::Index) {
-            Ok(fingerprints) => {
-                if self.store(collection, path_string, &fingerprints)? {
+        match analyze(path) {
+            Ok((fingerprints, vector)) => {
+                if self.store(collection, path_string, &fingerprints, vector.as_ref())? {
                     report.indexed += 1;
                 } else {
                     report.unchanged += 1;
@@ -225,7 +267,13 @@ impl Index {
         Ok(())
     }
 
-    fn store(&mut self, collection: &str, path: &str, key: &Fingerprints) -> Result<bool> {
+    fn store(
+        &mut self,
+        collection: &str,
+        path: &str,
+        key: &Fingerprints,
+        vector: Option<&VectorWrite<'_>>,
+    ) -> Result<bool> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -262,6 +310,10 @@ impl Index {
                     quality
                 ],
             )? != 0;
+        }
+        if let Some(vector) = vector {
+            features_added |=
+                vectors::publish(&transaction, &self.directory, key.pixels.as_bytes(), vector)?;
         }
         if unchanged {
             if features_added {
@@ -320,7 +372,7 @@ impl Index {
                 "index contains inconsistent references".into(),
             ));
         }
-        Ok(())
+        vectors::verify(&self.connection, &self.directory)
     }
 }
 
@@ -350,6 +402,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
     if version < 2 {
         transaction.execute_batch(include_str!("schema_v2.sql"))?;
         transaction.pragma_update(None, "user_version", 2)?;
+    }
+    if version < 3 {
+        transaction.execute_batch(include_str!("schema_v3.sql"))?;
+        transaction.pragma_update(None, "user_version", 3)?;
     }
     Ok(())
 }
@@ -453,7 +509,7 @@ mod tests {
         drop(reader);
 
         let mut writer = Index::open(root.path()).unwrap();
-        assert_eq!(writer.stats().unwrap().schema_version, 2);
+        assert_eq!(writer.stats().unwrap().schema_version, SCHEMA_VERSION);
         assert_eq!(writer.ingest(&image, "default", false).unwrap().indexed, 1);
         assert_eq!(
             writer.ingest(&image, "default", false).unwrap().unchanged,

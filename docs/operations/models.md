@@ -60,3 +60,36 @@ running the integration test.
 ```sh
 cargo test -p openlens --features onnx --locked --test onnx_cpu -- --ignored
 ```
+
+## Exact vector retrieval
+
+Use an `onnx` build with the same local model revision and trusted runtime for
+indexing and querying. The normal image ingest path computes the fingerprints
+and embedding from the same decoded pixels.
+
+```sh
+openlens --offline --index ./data index add ./images --recursive --model my-encoder --revision v1 --runtime /path/to/libonnxruntime.so
+openlens --offline --index ./data --format json search ./query.png --intent vector --limit 10 --model my-encoder --revision v1 --runtime /path/to/libonnxruntime.so
+```
+
+Add `--collection NAME` to scope either command. The exact scan scores every
+compatible indexed vector in the selected collection. Euclidean distance ranks
+lower scores first. Dot product and cosine rank higher scores first. Ties use
+the canonical asset ID. JSON includes the metric, candidate distances or
+similarities, and separate embedding and scan timings. Candidates are
+unverified and their confidence remains null.
+
+Schema 3 stores vector contracts and references in SQLite. Each flat segment
+contains one little-endian float32 vector, with the `OLVEC1LE` magic, a 32-byte
+contract digest, a 32-byte canonical pixel digest, and a 4-byte dimension
+count. The filename is the BLAKE3 digest of the complete segment. The contract
+covers the model revision and artifact digest, provider, preprocessing, tensor
+schema, and representation metadata. `index verify` checks referenced
+segments. Existing indexes migrate when opened for writing.
+
+The writer flushes and publishes the immutable segment before committing its
+reference with the asset in SQLite. A failed transaction leaves any published
+file invisible to readers. Retrying the same write reuses its segment. Files
+whose references were removed by rollback or asset replacement may remain on
+disk until compaction is available. The reference algorithm is a flat scan for
+small corpora.

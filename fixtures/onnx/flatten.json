@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "fixture-flatten",
+  "revision": "v1",
+  "architecture": "ONNX Flatten",
+  "license": "MIT",
+  "artifact": {
+    "format": "onnx",
+    "size_bytes": 118,
+    "sha256": "caec3455b39102a81a6d6a7db8dc7a15c4a45ae6a6718d375d716aa7d75e6784"
+  },
+  "providers": ["cpu"],
+  "inputs": [{ "name": "pixels", "dtype": "float32", "shape": [1, 3, 2, 2] }],
+  "output": { "name": "embedding", "dtype": "float32", "shape": [1, 12] },
+  "representation": { "id": "fixture-rgb-v1", "metric": "euclidean", "unit_normalized": false },
+  "preprocessing": {
+    "kind": "image",
+    "version": "rgb-0-1-v1",
+    "width": 2,
+    "height": 2,
+    "layout": "nchw",
+    "resize": "bilinear_stretch",
+    "mean": [0, 0, 0],
+    "std": [1, 1, 1]
+  }
+}

@@ -81,6 +81,25 @@ impl OnnxImageEncoder {
     pub fn encode(&mut self, path: &Path) -> Result<ImageEmbedding, InferenceError> {
         let start = Instant::now();
         let image = read_decoded_image(path)?;
+        let embedding = self.encode_pixels(&image)?;
+        Ok(ImageEmbedding {
+            model_id: self.manifest.id.clone(),
+            revision: self.manifest.revision.clone(),
+            representation_id: self.manifest.representation.id.clone(),
+            provider: Provider::Cpu,
+            embedding,
+            elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+        })
+    }
+
+    pub(crate) fn manifest(&self) -> &ModelManifest {
+        &self.manifest
+    }
+
+    pub(crate) fn encode_pixels(
+        &mut self,
+        image: &DynamicImage,
+    ) -> Result<Vec<f32>, InferenceError> {
         let (shape, values) = image_tensor(image, &self.manifest.preprocessing)?;
         let tensor = Tensor::from_array((shape, values)).map_err(runtime_error)?;
         let outputs = self
@@ -107,14 +126,7 @@ impl OnnxImageEncoder {
                 return Err(contract("embedding violates the declared unit norm"));
             }
         }
-        Ok(ImageEmbedding {
-            model_id: self.manifest.id.clone(),
-            revision: self.manifest.revision.clone(),
-            representation_id: self.manifest.representation.id.clone(),
-            provider: Provider::Cpu,
-            embedding: values.to_vec(),
-            elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
-        })
+        Ok(values.to_vec())
     }
 }
 
@@ -188,7 +200,7 @@ fn outlet_matches(outlet: &Outlet, expected: &TensorContract) -> bool {
 }
 
 fn image_tensor(
-    image: DynamicImage,
+    image: &DynamicImage,
     preprocessing: &Preprocessing,
 ) -> Result<([usize; 4], Vec<f32>), InferenceError> {
     let Preprocessing::Image {
@@ -203,7 +215,7 @@ fn image_tensor(
     else {
         return Err(contract("expected an image preprocessing contract"));
     };
-    let rgb = DynamicImage::ImageRgb8(image.into_rgb8());
+    let rgb = DynamicImage::ImageRgb8(image.to_rgb8());
     let image = match resize {
         ImageResize::BilinearStretch => rgb.resize_exact(width, height, FilterType::Triangle),
         ImageResize::BicubicCenterCrop => rgb.resize_to_fill(width, height, FilterType::CatmullRom),
@@ -257,7 +269,7 @@ mod tests {
             })
         }));
         let (shape, values) = image_tensor(
-            image,
+            &image,
             &Preprocessing::Image {
                 version: "v1".into(),
                 width: 2,

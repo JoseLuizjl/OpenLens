@@ -27,14 +27,14 @@ an implementation and executed tests. A partially implemented requirement stays
 | FR-17 | Web acquisition | not_started | Policy-aware crawling and archive import |
 | FR-18 | Bulk operations | not_started | Manifest contracts and persistent jobs |
 | FR-19 | Duplicate management | in_progress | Exact occurrences retained. Family management and export pending |
-| FR-20 | Result explanation | in_progress | Exact match class and observations. Scores, alignment and source evidence pending |
-| FR-21 | Index/model administration | in_progress | Init, stats, integrity, v1 backfill and offline model artifact lifecycle tested. Backup, optimization and remote model acquisition pending |
+| FR-20 | Result explanation | in_progress | Exact match class, observations and unverified vector scores. Alignment and source evidence pending |
+| FR-21 | Index/model administration | in_progress | Init, stats, integrity, v1 backfill, schema 3 vector validation and offline model artifact lifecycle tested. Backup, optimization and remote model acquisition pending |
 | FR-22 | User interfaces | in_progress | Initial native CLI. Axum, OpenAPI and connected web app pending |
 | FR-23 | Filters | in_progress | Local collection scope. Additional filters and pagination pending |
 | FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
 | FR-25 | Open-set rejection | in_progress | Exact no-match. Calibrated rejection and hard negatives pending |
 | FR-26 | Provenance credentials | not_started | C2PA validation and status |
-| FR-27 | Evaluation | in_progress | Release CLI exact smoke baseline. Comparative suites, ablations and larger datasets pending |
+| FR-27 | Evaluation | in_progress | Release CLI exact, copy and vector smoke baselines. Comparative suites, ablations and larger datasets pending |
 | FR-28 | Offline operation | in_progress | Offline exact path. Verify policy through network-capable integrations |
 
 ## Roadmap
@@ -43,7 +43,7 @@ an implementation and executed tests. A partially implemented requirement stays
 |---|---|---|
 | 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
 | 1. Classical core | verified | Offline exact and copy searches, persistent fingerprint vectors and schema migration. CI passed on Windows, Linux and macOS at `f845bd4`. Merged at `a471463` |
-| 2. Neural core | in_progress | Registry merged at `112a882`. CPU inference verified with a generated graph. Real encoder parity and exact/ANN retrieval pending |
+| 2. Neural core | in_progress | Registry merged at `112a882` and CPU inference at `f11785b`. Persistent exact retrieval tested with the generated graph. Real encoder parity and ANN retrieval pending |
 | 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
 | 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
@@ -94,6 +94,15 @@ values from known RGB pixels and rejected a manifest with the wrong embedding
 shape. The model fixture is a generated 118-byte Flatten graph. This verifies
 the CPU path and tensor contract with a synthetic model.
 
-Next, integrate the exact vector reference index and prepare checkpoint
+The exact vector checkpoint exercised model-backed ingest and search across
+CLI processes, deterministic top-k ranking, collection and model revision
+isolation, unchanged writes, replacement, corruption detection, and retry
+after a transaction rollback. The [vector smoke benchmark](../benchmarks/results/vector-smoke-windows.md)
+verified all 12 release CLI top-ten responses against independent Euclidean
+distances. Formatting and all-feature Clippy passed, as did 17 default tests,
+20 all-feature tests with the CPU runtime, and the all-feature release build
+on Windows.
+
+Next, compare ANN retrieval against the exact baseline and prepare checkpoint
 preprocessing and parity checks. Approved encoder weights and dataset
 acquisition remain opt-in. FFmpeg was absent from the current PATH.

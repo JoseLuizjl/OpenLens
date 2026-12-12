@@ -38,7 +38,7 @@ pub(crate) fn read_decoded_image(path: &Path) -> Result<DynamicImage> {
     decode(&read_image_bytes(path)?)
 }
 
-fn read_image_bytes(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_image_bytes(path: &Path) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
     if !metadata.is_file() {
         return Err(Error::InvalidInput("image must be a regular file".into()));
@@ -57,7 +57,7 @@ fn read_image_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(Error::InvalidInput(
             "image exceeds the 32 MiB input limit".into(),
@@ -95,7 +95,14 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage> {
 }
 
 fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
-    let decoded = decode(bytes)?;
+    fingerprint_decoded(bytes, decode(bytes)?, mode)
+}
+
+pub(crate) fn fingerprint_decoded(
+    bytes: &[u8],
+    decoded: DynamicImage,
+    mode: FingerprintMode,
+) -> Result<Fingerprints> {
     let binary = match mode {
         FingerprintMode::Exact => None,
         FingerprintMode::Index => Some(BinaryFingerprints::from_image(&decoded, false)?),
