@@ -40,3 +40,4 @@ jobs:
           runtime=$(find "$RUNNER_TEMP/openlens-ort/onnxruntime/capi" -name 'libonnxruntime.so.*' -type f -print -quit)
           test -n "$runtime"
           OPENLENS_TEST_ONNX_RUNTIME="$runtime" cargo test --workspace --all-features --locked -- --include-ignored
+          python3 -B benchmarks/encoder_parity_smoke.py target/debug/openlens "$runtime" --scratch "$RUNNER_TEMP"

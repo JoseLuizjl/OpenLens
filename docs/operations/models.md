@@ -1,5 +1,8 @@
 # Local model artifacts
 
+The [offline encoder parity guide](encoder-parity.md) describes comparing an
+installed ONNX revision with embeddings from an independent reference.
+
 Import an ONNX artifact and its manifest from local files. OpenLens copies the
 artifact into the index directory under `models/` and checks its declared size
 and SHA-256 digest before publishing the revision. Importing the same manifest
