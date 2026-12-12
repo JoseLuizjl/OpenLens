@@ -1,0 +1,44 @@
+# OpenLens
+
+OpenLens is a local reverse image search engine. The CLI currently indexes PNG,
+JPEG, WebP, and GIF files and retrieves exact file matches, exact decoded-pixel
+matches, and perceptual copy candidates from a local SQLite index.
+
+## Build and search
+
+Install Rust 1.89 or newer, a C/C++ toolchain for SQLite and PDQ, and LLVM's
+`libclang` for the PDQ bindings. On Windows, use the MSVC toolchain with Visual
+Studio Build Tools and the Windows SDK. Use the repository lockfile when building.
+
+```sh
+cargo build --release --locked -p openlens
+cargo run --locked -p openlens -- init --data-dir ./data
+cargo run --locked -p openlens -- --index ./data collection create photos
+cargo run --locked -p openlens -- --index ./data index add ./images --recursive --collection photos
+cargo run --locked -p openlens -- --index ./data --offline --format json search ./query.png --collection photos
+cargo run --locked -p openlens -- --index ./data --offline --format json search ./query.jpg --intent copy --collection photos
+cargo run --locked -p openlens -- --index ./data index verify
+```
+
+Use `openlens --help` and `openlens <command> --help` for options. The CLI resolves
+the index directory from `--index`, `OPENLENS_INDEX`, `config.json`, or the platform
+data directory, in that order. `--config` selects a JSON file. A file such as
+`{"index":"data"}` resolves the relative directory beside the config file.
+`doctor` reports the resolved index location and available retrieval methods.
+
+Search exits with status 0 for both a match and a valid no-match. Invalid input
+exits with 2 and index errors with 4. JSON and JSONL write structured results to
+stdout and diagnostics to stderr. To retry partial directory ingestion, rerun
+the same command. Existing records with unchanged bytes are counted once.
+
+`--intent copy` returns perceptual candidates in `related` with Hamming distances
+and an `unverified` label. Lower distances indicate closer fingerprints. Re-run
+`index add` on previously indexed paths to populate copy fingerprints when
+upgrading a schema v1 index. Exact search still reads the existing records.
+
+The index stores fingerprints, dimensions, local paths, and observation times.
+Keep the data directory private if the paths identify sensitive material. Search
+queries are processed in memory. GIF search uses the decoded first frame.
+
+The [implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks supported
+behavior, test evidence, and open work.
