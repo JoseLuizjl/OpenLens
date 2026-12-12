@@ -108,6 +108,8 @@ pub enum ImageLayout {
 pub enum ImageResize {
     BilinearStretch,
     BicubicCenterCrop,
+    PillowBilinearStretch,
+    PillowBicubicCenterCrop,
 }
 
 impl ModelManifest {

@@ -5,6 +5,8 @@ pub mod inference;
 mod media;
 pub mod models;
 mod perceptual;
+#[cfg(feature = "onnx")]
+mod pillow_resize;
 mod search;
 mod vectors;
 

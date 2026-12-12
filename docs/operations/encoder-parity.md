@@ -51,14 +51,23 @@ python -B benchmarks/encoder_parity_smoke.py target/release/openlens /path/to/li
 
 The SSCD square-resize reference uses RGB input, a direct resize to 320 by 320,
 and channel normalization with means `[0.485, 0.456, 0.406]` and standard
-deviations `[0.229, 0.224, 0.225]`. Use the chosen checkpoint's documented
-preprocessing, including the interpolation behavior of the pinned torchvision
-and Pillow versions. Record the TorchScript and exported ONNX digests separately.
+deviations `[0.229, 0.224, 0.225]`. Select `pillow_bilinear_stretch` in the
+manifest for this profile. Record the TorchScript and exported ONNX digests separately.
 SSCD preprocessing and output parity still require approved checkpoint tests.
 [SSCD inference documentation](https://github.com/facebookresearch/sscd-copy-detection#inference-using-sscd-models)
 
 For a semantic model, record the exact OpenCLIP architecture and pretrained tag,
 then generate references with the image preprocessing returned by that model's
-upstream loader. Audit the checkpoint's license and source before using it.
+upstream loader. Use `pillow_bicubic_center_crop` for a checkpoint that calls
+for a Pillow bicubic resize to cover the target and a torchvision center crop.
+Audit the checkpoint's license and source before using it.
 Measure image/text projection parity separately when the text adapter is
 available. [OpenCLIP documentation](https://github.com/mlfoundations/open_clip#usage)
+
+The `pillow_*` profiles work on decoded 8-bit RGB pixels. The bicubic profile
+rounds resized dimensions down and centers using ties-to-even crop offsets.
+Install a new model revision to select a different preprocessing contract.
+With Pillow 12.0.0 installed, regenerate the golden fixtures using
+`python -B fixtures/onnx/generate_resize_golden.py`.
+[Pillow RGB resampling](https://github.com/python-pillow/Pillow/blob/12.0.0/src/libImaging/Resample.c)
+[torchvision center crop](https://github.com/pytorch/vision/blob/v0.24.0/torchvision/transforms/functional.py)
