@@ -20,6 +20,7 @@ cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc
 | `serde`, `serde_json` | Configuration and result serialization | MIT or Apache-2.0 |
 | `sha2` | Verification of imported model artifacts | MIT or Apache-2.0 |
 | `thiserror` | Typed errors | MIT or Apache-2.0 |
+| `usearch` (optional) | Persistent HNSW search for a collection and model revision | Apache-2.0 |
 | `walkdir` | Directory traversal | MIT or Unlicense |
 | `tempfile` | Atomic model staging and isolated test fixtures | MIT or Apache-2.0 |
 

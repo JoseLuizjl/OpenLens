@@ -14,7 +14,7 @@ use crate::{Error, Result};
 
 const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -372,7 +372,8 @@ impl Index {
                 "index contains inconsistent references".into(),
             ));
         }
-        vectors::verify(&self.connection, &self.directory)
+        vectors::verify(&self.connection, &self.directory)?;
+        crate::ann::verify(&self.connection, &self.directory)
     }
 }
 
@@ -406,6 +407,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
     if version < 3 {
         transaction.execute_batch(include_str!("schema_v3.sql"))?;
         transaction.pragma_update(None, "user_version", 3)?;
+    }
+    if version < 4 {
+        transaction.execute_batch(include_str!("schema_v4.sql"))?;
+        transaction.pragma_update(None, "user_version", 4)?;
     }
     Ok(())
 }

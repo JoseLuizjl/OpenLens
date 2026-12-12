@@ -12,6 +12,7 @@ flowchart LR
     Decode --> Encoder
     Encoder --> Segments[(Immutable vector segments)]
     Index --> Segments
+    Index --> Graphs[(Optional USearch snapshots)]
     Encoder --> Runtime[Explicit local ONNX Runtime library]
 ```
 
@@ -30,7 +31,8 @@ preprocessing. `models embed` emits the vector to stdout. Model-aware ingest
 stores full-precision vectors in checksummed segments, with SQLite publishing
 the references alongside image metadata. Exact vector search reads the
 compatible segments for one collection and returns ranked candidates.
+The optional ANN backend loads a graph for the same collection, model space,
+and generation, then reranks a bounded shortlist against the original vectors.
 
-The [implementation ledger](IMPLEMENTATION_STATUS.md) tracks the work to add
-ANN retrieval, expose the shared core through a daemon, and expand media and
-acquisition capabilities.
+The [implementation ledger](IMPLEMENTATION_STATUS.md) tracks real encoder
+verification, the shared daemon, and expanded media and acquisition support.

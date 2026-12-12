@@ -1,3 +1,4 @@
+mod ann;
 mod index;
 #[cfg(feature = "onnx")]
 pub mod inference;
@@ -7,10 +8,12 @@ mod perceptual;
 mod search;
 mod vectors;
 
+#[cfg(feature = "ann")]
+pub use ann::AnnBuildReport;
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use perceptual::BinaryDistances;
 pub use search::{CopyCandidate, ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
-pub use vectors::{VectorCandidate, VectorSearch, VectorSearchTiming};
+pub use vectors::{VectorBackend, VectorCandidate, VectorSearch, VectorSearchTiming};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

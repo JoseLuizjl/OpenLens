@@ -41,14 +41,14 @@ def write_image(path, seed, compression=6):
     )
 
 
-def invoke(binary, index, *args):
+def invoke(binary, index, *args, timeout=30):
     started = time.perf_counter()
     completed = subprocess.run(
         [str(binary), "--offline", "--index", str(index), "--format", "json", *args],
         capture_output=True,
         check=False,
         encoding="utf-8",
-        timeout=30,
+        timeout=timeout,
     )
     elapsed = time.perf_counter() - started
     if completed.returncode != 0:

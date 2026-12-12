@@ -44,5 +44,6 @@ The [architecture](docs/architecture.md) describes the current runtime. The
 [implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks verification and
 open work.
 
-See [local models](docs/operations/models.md) for the manifest format, offline
-artifact verification, and CPU inference.
+Optional builds support model-backed image retrieval. Use `--features onnx`
+for exact vector search or `--features ann` for collection-scoped HNSW with
+full-precision reranking. Setup and commands are in the [local model guide](docs/operations/models.md).
