@@ -10,6 +10,8 @@ flowchart LR
     Registry --> ModelFiles[(Local artifacts and manifests)]
     Registry --> Encoder[Optional ONNX CPU image encoder]
     Decode --> Encoder
+    Encoder --> Segments[(Immutable vector segments)]
+    Index --> Segments
     Encoder --> Runtime[Explicit local ONNX Runtime library]
 ```
 
@@ -24,8 +26,11 @@ The model registry stages artifacts and manifests under the index directory.
 It publishes each revision only after checking the byte count and SHA-256
 digest. The optional CPU adapter reads a verified model into memory, checks
 the graph against the manifest, and encodes one image with the declared
-preprocessing. `models embed` emits the resulting vector to stdout.
+preprocessing. `models embed` emits the vector to stdout. Model-aware ingest
+stores full-precision vectors in checksummed segments, with SQLite publishing
+the references alongside image metadata. Exact vector search reads the
+compatible segments for one collection and returns ranked candidates.
 
-The [implementation ledger](IMPLEMENTATION_STATUS.md) tracks the work to connect
-embeddings to retrieval, expose the shared core through a daemon, and expand
-media and acquisition capabilities.
+The [implementation ledger](IMPLEMENTATION_STATUS.md) tracks the work to add
+ANN retrieval, expose the shared core through a daemon, and expand media and
+acquisition capabilities.

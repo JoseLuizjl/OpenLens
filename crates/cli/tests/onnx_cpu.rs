@@ -7,6 +7,157 @@ use std::process::Command;
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
+const GRAPH: &[u8] = include_bytes!("../../../fixtures/onnx/flatten.onnx");
+const MANIFEST: &str = include_str!("../../../fixtures/onnx/flatten.json");
+
+#[test]
+#[ignore = "requires the local CPU library named by OPENLENS_TEST_ONNX_RUNTIME"]
+fn exact_vectors_survive_restart_and_respect_collection_and_model_revision() {
+    let runtime = PathBuf::from(std::env::var_os("OPENLENS_TEST_ONNX_RUNTIME").unwrap());
+    let sandbox = tempfile::tempdir().unwrap();
+    let index = sandbox.path().join("index");
+    let artifact = sandbox.path().join("flatten.onnx");
+    let manifest = sandbox.path().join("model.json");
+    let photos = sandbox.path().join("photos");
+    let query = sandbox.path().join("query.png");
+    fs::create_dir_all(photos.join("nested")).unwrap();
+    fs::write(&artifact, GRAPH).unwrap();
+    let mut metadata: Value = serde_json::from_str(MANIFEST).unwrap();
+    fs::write(&manifest, MANIFEST).unwrap();
+
+    let dim_red = photos.join("dim-red.png");
+    for (path, color) in [
+        (query.clone(), [255, 0, 0]),
+        (dim_red.clone(), [128, 0, 0]),
+        (photos.join("yellow.png"), [255, 255, 0]),
+        (photos.join("nested/purple.png"), [255, 0, 255]),
+    ] {
+        RgbImage::from_pixel(2, 2, Rgb(color)).save(path).unwrap();
+    }
+
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&index)
+            .args(["--offline", "--format", "json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let success = |args: &[&str]| -> Value {
+        let output = invoke(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let install = [
+        "models",
+        "install",
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--artifact",
+        artifact.to_str().unwrap(),
+    ];
+    success(&install);
+    success(&["init"]);
+    success(&["collection", "create", "private"]);
+    let model = [
+        "--model",
+        "fixture-flatten",
+        "--revision",
+        "v1",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    let mut add = vec!["index", "add", photos.to_str().unwrap(), "--recursive"];
+    add.extend(model);
+    assert_eq!(success(&add)["indexed"], 3);
+    let generation = success(&["index", "stats"])["generation"].clone();
+    assert_eq!(success(&add)["unchanged"], 3);
+    assert_eq!(success(&["index", "stats"])["generation"], generation);
+
+    let mut private_add = vec![
+        "index",
+        "add",
+        query.to_str().unwrap(),
+        "--collection",
+        "private",
+    ];
+    private_add.extend(model);
+    assert_eq!(success(&private_add)["indexed"], 1);
+    let mut search = vec![
+        "search",
+        query.to_str().unwrap(),
+        "--intent",
+        "vector",
+        "--limit",
+        "3",
+    ];
+    search.extend(model);
+    let result = success(&search);
+    assert_eq!(result["metric"], "euclidean");
+    assert_eq!(result["score_direction"], "lower_is_closer");
+    assert_eq!(result["vectors_scanned"], 3);
+    let hits = result["candidates"].as_array().unwrap();
+    assert!(
+        hits[0]["example_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("dim-red.png")
+    );
+    assert!((hits[0]["score"].as_f64().unwrap() - 254.0 / 255.0).abs() < 1e-6);
+    assert_eq!(hits[1]["score"], 2.0);
+    assert_eq!(hits[2]["score"], 2.0);
+    assert!(hits[1]["asset_id"].as_str() < hits[2]["asset_id"].as_str());
+    assert_eq!(hits[0]["verification"], "unverified");
+    assert!(hits[0]["confidence"].is_null());
+    let mut limited = search.clone();
+    let limit = limited.iter().position(|arg| *arg == "--limit").unwrap();
+    limited[limit + 1] = "2";
+    let top_two = success(&limited);
+    assert_eq!(top_two["candidates"].as_array().unwrap(), &hits[..2]);
+    assert_eq!(top_two["vectors_scanned"], 3);
+
+    let mut private_search = search.clone();
+    private_search.extend(["--collection", "private"]);
+    let visible = success(&private_search);
+    assert_eq!(visible["vectors_scanned"], 1);
+    assert_eq!(visible["candidates"][0]["score"], 0.0);
+
+    metadata["revision"] = json!("v2");
+    fs::write(&manifest, serde_json::to_vec(&metadata).unwrap()).unwrap();
+    success(&install);
+    let mut incompatible = search.clone();
+    let revision = incompatible
+        .iter()
+        .position(|arg| *arg == "--revision")
+        .unwrap();
+    incompatible[revision + 1] = "v2";
+    let different_revision = success(&incompatible);
+    assert_eq!(different_revision["status"], "no_candidates");
+    assert_eq!(different_revision["vectors_scanned"], 0);
+
+    RgbImage::from_pixel(2, 2, Rgb([0, 0, 255]))
+        .save(&dim_red)
+        .unwrap();
+    success(&["index", "add", dim_red.to_str().unwrap()]);
+    assert_eq!(success(&search)["vectors_scanned"], 2);
+    assert_eq!(success(&["index", "verify"])["integrity"], "ok");
+    for record in fs::read_dir(index.join("vectors-v1")).unwrap() {
+        let path = record.unwrap().path();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        fs::write(path, bytes).unwrap();
+    }
+    for failed in [invoke(&search), invoke(&["index", "verify"])] {
+        assert_eq!(failed.status.code(), Some(4));
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("checksum"));
+    }
+}
+
 #[test]
 #[ignore = "requires the local CPU library named by OPENLENS_TEST_ONNX_RUNTIME"]
 fn registered_graph_encodes_real_image_pixels() {
@@ -16,30 +167,9 @@ fn registered_graph_encodes_real_image_pixels() {
     let artifact = sandbox.path().join("flatten.onnx");
     let manifest = sandbox.path().join("model.json");
     let image = sandbox.path().join("query.png");
-    fs::write(
-        &artifact,
-        include_bytes!("../../../fixtures/onnx/flatten.onnx"),
-    )
-    .unwrap();
-    let mut metadata = json!({
-        "schema_version": 1,
-        "id": "fixture-flatten",
-        "revision": "v1",
-        "architecture": "ONNX Flatten",
-        "license": "MIT",
-        "artifact": {
-            "format": "onnx",
-            "size_bytes": 118,
-            "sha256": "caec3455b39102a81a6d6a7db8dc7a15c4a45ae6a6718d375d716aa7d75e6784"
-        },
-        "providers": ["cpu"],
-        "inputs": [{"name": "pixels", "dtype": "float32", "shape": [1, 3, 2, 2]}],
-        "output": {"name": "embedding", "dtype": "float32", "shape": [1, 12]},
-        "representation": {"id": "fixture-rgb-v1", "metric": "dot", "unit_normalized": false},
-        "preprocessing": {"kind": "image", "version": "rgb-0-1-v1", "width": 2, "height": 2,
-            "layout": "nchw", "resize": "bilinear_stretch", "mean": [0, 0, 0], "std": [1, 1, 1]}
-    });
-    fs::write(&manifest, serde_json::to_vec(&metadata).unwrap()).unwrap();
+    fs::write(&artifact, GRAPH).unwrap();
+    let mut metadata: Value = serde_json::from_str(MANIFEST).unwrap();
+    fs::write(&manifest, MANIFEST).unwrap();
     RgbImage::from_fn(2, 2, |x, y| {
         Rgb(match (x, y) {
             (0, 0) => [255, 0, 0],

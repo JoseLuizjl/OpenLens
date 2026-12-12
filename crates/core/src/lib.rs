@@ -5,10 +5,12 @@ mod media;
 pub mod models;
 mod perceptual;
 mod search;
+mod vectors;
 
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use perceptual::BinaryDistances;
 pub use search::{CopyCandidate, ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
+pub use vectors::{VectorCandidate, VectorSearch, VectorSearchTiming};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

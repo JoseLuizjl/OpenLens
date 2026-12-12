@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use openlens_core::models::ModelError;
 use openlens_core::{Index, MatchType};
 use serde::Serialize;
@@ -61,7 +61,7 @@ enum Command {
         #[command(subcommand)]
         command: models::ModelCommand,
     },
-    /// Find exact image matches or perceptual copy candidates.
+    /// Find exact matches, perceptual copies, or nearest vectors.
     Search {
         image: PathBuf,
         #[arg(long, default_value = "default")]
@@ -71,6 +71,8 @@ enum Command {
         /// Maximum exact occurrences and copy candidates to return.
         #[arg(long, default_value_t = 20)]
         limit: u32,
+        #[command(flatten)]
+        encoder: EncoderArgs,
     },
 }
 
@@ -78,6 +80,43 @@ enum Command {
 enum Intent {
     Exact,
     Copy,
+    Vector,
+}
+
+#[derive(Args)]
+struct EncoderArgs {
+    /// Use this locally installed image encoder.
+    #[arg(long, requires_all = ["revision", "runtime"])]
+    model: Option<String>,
+    #[arg(long, requires = "model")]
+    revision: Option<String>,
+    #[arg(long, requires = "model", value_name = "LIBRARY")]
+    runtime: Option<PathBuf>,
+}
+
+#[cfg(feature = "onnx")]
+impl EncoderArgs {
+    fn open(
+        &self,
+        directory: &std::path::Path,
+    ) -> Result<openlens_core::inference::OnnxImageEncoder, CliError> {
+        use openlens_core::inference::{InferenceError, OnnxImageEncoder};
+        use openlens_core::models::ModelRegistry;
+
+        let (Some(model), Some(revision), Some(runtime)) =
+            (&self.model, &self.revision, &self.runtime)
+        else {
+            return Err(CliError::Configuration(
+                "vector retrieval requires --model, --revision, and --runtime".into(),
+            ));
+        };
+        let registry = ModelRegistry::new(&directory.join("models"));
+        OnnxImageEncoder::open(&registry, model, revision, runtime).map_err(|error| match error {
+            InferenceError::Registry(error) => CliError::Model(error),
+            InferenceError::Image(error) => CliError::Core(error),
+            error => CliError::Capability(error.to_string()),
+        })
+    }
 }
 
 #[derive(Subcommand)]
@@ -98,6 +137,8 @@ enum IndexCommand {
         /// Include subdirectories.
         #[arg(long)]
         recursive: bool,
+        #[command(flatten)]
+        encoder: EncoderArgs,
     },
     /// Show generation and record counts.
     Stats,
@@ -171,19 +212,21 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 Ok(_) => ("ready", None),
                 Err(error) => ("unavailable", Some(error.to_string())),
             };
+            let mut retrieval = vec!["exact_bytes", "exact_pixels", "copy_candidates"];
+            if cfg!(feature = "onnx") {
+                retrieval.push("exact_vectors");
+            }
             output(
                 writer,
                 format,
-                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": ["exact_bytes", "exact_pixels", "copy_candidates"], "onnx_cpu_build": cfg!(feature = "onnx")}),
+                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": retrieval, "onnx_cpu_build": cfg!(feature = "onnx")}),
                 |out| {
                     writeln!(out, "Index at {} ({state})", directory.display())?;
                     if let Some(diagnostic) = &diagnostic {
                         writeln!(out, "{diagnostic}")?;
                     }
-                    writeln!(
-                        out,
-                        "Local formats: JPEG, PNG, WebP, GIF\nRetrieval: exact bytes, canonical pixels, and copy candidates"
-                    )
+                    writeln!(out, "Local formats: JPEG, PNG, WebP, GIF")?;
+                    writeln!(out, "Retrieval: {}", retrieval.join(", "))
                 },
             )?;
         }
@@ -219,9 +262,26 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 path,
                 collection,
                 recursive,
+                encoder,
             } => {
-                let mut index = Index::open(&directory)?;
-                let report = index.ingest(&path, &collection, recursive)?;
+                let report = if encoder.model.is_some() {
+                    #[cfg(feature = "onnx")]
+                    {
+                        let mut model = encoder.open(&directory)?;
+                        Index::open(&directory)?.ingest_vectors(
+                            &path,
+                            &collection,
+                            recursive,
+                            &mut model,
+                        )?
+                    }
+                    #[cfg(not(feature = "onnx"))]
+                    return Err(CliError::Capability(
+                        "vector indexing requires an OpenLens build with --features onnx".into(),
+                    ));
+                } else {
+                    Index::open(&directory)?.ingest(&path, &collection, recursive)?
+                };
                 output(writer, format, &report, |out| {
                     writeln!(
                         out,
@@ -266,11 +326,52 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             collection,
             intent,
             limit,
+            encoder,
         } => {
+            if matches!(intent, Intent::Vector) {
+                #[cfg(feature = "onnx")]
+                {
+                    let mut model = encoder.open(&directory)?;
+                    let result = Index::open_read_only(&directory)?.search_vectors(
+                        &image,
+                        &collection,
+                        limit,
+                        &mut model,
+                    )?;
+                    output(writer, format, &result, |out| {
+                        writeln!(
+                            out,
+                            "{} vector candidates in {} ({} vectors scanned)",
+                            result.candidates.len(),
+                            result.collection,
+                            result.vectors_scanned
+                        )?;
+                        for candidate in &result.candidates {
+                            writeln!(
+                                out,
+                                "  {:.6}  {} (unverified)",
+                                candidate.score, candidate.example_path
+                            )?;
+                        }
+                        Ok(())
+                    })?;
+                    return Ok(0);
+                }
+                #[cfg(not(feature = "onnx"))]
+                return Err(CliError::Capability(
+                    "vector search requires an OpenLens build with --features onnx".into(),
+                ));
+            }
+            if encoder.model.is_some() {
+                return Err(CliError::Configuration(
+                    "use --intent vector with --model".into(),
+                ));
+            }
             let mut index = Index::open_read_only(&directory)?;
             let result = match intent {
                 Intent::Exact => index.search_exact(&image, &collection, limit)?,
                 Intent::Copy => index.search_copy(&image, &collection, limit)?,
+                Intent::Vector => unreachable!("vector search returns separately"),
             };
             output(writer, format, &result, |out| {
                 if result.matches.is_empty() {
