@@ -1,3 +1,4 @@
+mod batch;
 mod config;
 mod models;
 
@@ -73,7 +74,14 @@ enum Command {
     },
     /// Find exact matches, perceptual copies, or nearest vectors.
     Search {
-        image: PathBuf,
+        #[arg(required_unless_present = "batch")]
+        image: Option<PathBuf>,
+        /// Run searches from a local JSONL manifest.
+        #[arg(long, conflicts_with_all = ["image", "backend", "model"])]
+        batch: Option<PathBuf>,
+        /// Stop the batch before the next row when this file exists.
+        #[arg(long, requires = "batch")]
+        cancel_file: Option<PathBuf>,
         #[arg(long, default_value = "default")]
         collection: String,
         #[arg(long, value_enum, default_value = "exact")]
@@ -89,7 +97,8 @@ enum Command {
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Intent {
     Exact,
     Copy,
@@ -150,7 +159,14 @@ enum CollectionCommand {
 enum IndexCommand {
     /// Ingest an image or directory into a collection.
     Add {
-        path: PathBuf,
+        #[arg(required_unless_present = "manifest")]
+        path: Option<PathBuf>,
+        /// Add paths from a local JSONL manifest.
+        #[arg(long, conflicts_with_all = ["path", "model"])]
+        manifest: Option<PathBuf>,
+        /// Stop the manifest before the next row when this file exists.
+        #[arg(long, requires = "manifest")]
+        cancel_file: Option<PathBuf>,
         #[arg(long, default_value = "default")]
         collection: String,
         /// Include subdirectories.
@@ -187,6 +203,12 @@ enum CliError {
     Server(#[from] openlens_daemon::ServerError),
     #[error("{0}")]
     Capability(String),
+    #[error("cannot read manifest {}: {source}", path.display())]
+    Manifest {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
     #[error("cannot encode output: {0}")]
@@ -213,7 +235,7 @@ fn main() -> ExitCode {
                 CliError::Server(openlens_daemon::ServerError::NonLoopback) => 2,
                 #[cfg(feature = "daemon")]
                 CliError::Server(_) => 4,
-                CliError::Configuration(_) | CliError::Core(_) => 2,
+                CliError::Configuration(_) | CliError::Core(_) | CliError::Manifest { .. } => 2,
                 _ => 1,
             })
         }
@@ -299,10 +321,33 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         Command::Index { command } => match command {
             IndexCommand::Add {
                 path,
+                manifest,
+                cancel_file,
                 collection,
                 recursive,
                 encoder,
             } => {
+                if let Some(manifest) = manifest {
+                    let mut index = Index::open(&directory)?;
+                    return batch::run(
+                        &manifest,
+                        cancel_file.as_deref(),
+                        format,
+                        writer,
+                        |item: batch::IngestItem, base| {
+                            let path = batch::resolve_path(base, &item.path)?;
+                            let collection = item.collection.as_deref().unwrap_or(&collection);
+                            let report = index.ingest(
+                                &path,
+                                collection,
+                                item.recursive.unwrap_or(recursive),
+                            )?;
+                            let partial = report.failed > 0;
+                            Ok((report, partial))
+                        },
+                    );
+                }
+                let path = path.expect("clap requires a path when no manifest is supplied");
                 let report = if encoder.model.is_some() {
                     #[cfg(feature = "onnx")]
                     {
@@ -408,12 +453,37 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         }
         Command::Search {
             image,
+            batch,
+            cancel_file,
             collection,
             intent,
             limit,
             backend,
             encoder,
         } => {
+            if let Some(batch) = batch {
+                batch::batch_intent(intent)?;
+                let mut index = Index::open_read_only(&directory)?;
+                return batch::run(
+                    &batch,
+                    cancel_file.as_deref(),
+                    format,
+                    writer,
+                    |item: batch::SearchItem, base| {
+                        let path = batch::resolve_path(base, &item.image)?;
+                        let collection = item.collection.as_deref().unwrap_or(&collection);
+                        let limit = item.limit.unwrap_or(limit);
+                        let result = match batch::batch_intent(item.intent.unwrap_or(intent))? {
+                            Intent::Exact => index.search_exact(&path, collection, limit)?,
+                            Intent::Copy => index.search_copy(&path, collection, limit)?,
+                            Intent::Vector => unreachable!("unsupported batch intent"),
+                        };
+                        let partial = result.status == openlens_core::SearchStatus::Partial;
+                        Ok((result, partial))
+                    },
+                );
+            }
+            let image = image.expect("clap requires an image when no batch is supplied");
             let hybrid = matches!(intent, Intent::Copy) && encoder.model.is_some();
             if matches!(intent, Intent::Vector) || hybrid {
                 #[cfg(feature = "onnx")]

@@ -31,6 +31,27 @@ exits with 2 and index errors with 4. JSON and JSONL write structured results to
 stdout and diagnostics to stderr. To retry partial directory ingestion, rerun
 the same command. Existing records with unchanged bytes are counted once.
 
+Use JSON Lines for non-interactive ingestion and search across many files.
+Each relative image or directory path resolves from its manifest's directory.
+
+```sh
+openlens --index ./data --offline index add --manifest ./assets.jsonl --format jsonl
+openlens --index ./data --offline search --batch ./queries.jsonl --format jsonl
+```
+
+An ingest row can look like `{"path":"images","collection":"photos","recursive":true}`.
+A query row can look like `{"image":"query.png","collection":"photos","intent":"copy","limit":10}`.
+Omitted options use the command-line defaults. Manifest ingestion stores
+classical fingerprints and batch search supports the `exact` and `copy` intents.
+
+Each row produces an output record with its one-based line number and a status
+of `ok`, `partial`, or `error`. Rows are capped at 64 KiB. Invalid rows produce
+errors and processing continues. The command exits with 2 if any rows failed
+or were partial. When the path provided to `--cancel-file` exists, the command stops
+before the next row and exits with 130. Completed results remain available, and
+completed ingest rows can be rerun. Use `--format jsonl` to read records as they
+are produced, or `--format json` for an array.
+
 `--intent copy` returns perceptual candidates in `related` with Hamming distances
 and an `unverified` label. Lower distances indicate closer fingerprints. Re-run
 `index add` on previously indexed paths to populate copy fingerprints when
