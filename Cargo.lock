@@ -1683,7 +1683,6 @@ dependencies = [
  "axum",
  "openlens-core",
  "serde",
- "tempfile",
  "thiserror",
  "tokio",
 ]

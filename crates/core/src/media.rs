@@ -30,7 +30,7 @@ pub(crate) enum FingerprintMode {
 }
 
 pub(crate) fn fingerprint_file(path: &Path, mode: FingerprintMode) -> Result<Fingerprints> {
-    fingerprint(&read_image_bytes(path)?, mode)
+    fingerprint_encoded(&read_image_bytes(path)?, mode)
 }
 
 #[cfg(feature = "onnx")]
@@ -94,7 +94,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(decoded)
 }
 
-fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
+pub(crate) fn fingerprint_encoded(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
     fingerprint_decoded(bytes, &decode(bytes)?, mode)
 }
 
@@ -140,12 +140,12 @@ pub(crate) fn fingerprint_decoded(
 
 #[cfg(test)]
 mod tests {
-    use super::{fingerprint as fingerprint_bytes, *};
+    use super::*;
     use image::codecs::{gif::GifEncoder, jpeg::JpegEncoder, png::PngEncoder};
     use image::{ExtendedColorType, Frame, ImageEncoder, Rgba, RgbaImage};
 
     fn fingerprint(bytes: &[u8]) -> Result<Fingerprints> {
-        fingerprint_bytes(bytes, FingerprintMode::Exact)
+        fingerprint_encoded(bytes, FingerprintMode::Exact)
     }
 
     fn png(raw: &[u8], width: u32, height: u32, color: ExtendedColorType) -> Vec<u8> {

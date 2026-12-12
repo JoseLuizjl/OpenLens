@@ -28,8 +28,8 @@ includes its display name and observation time. A valid no-match uses HTTP
 `status: partial`.
 
 Submit one multipart image of at most 32 MiB. Uploads have a 15-second
-deadline. The upload is read locally and its temporary file is removed after
-the query. An invalid request returns a JSON error envelope with a stable code
+deadline, and the daemon processes query bytes in memory. An invalid request
+returns a JSON error envelope with a stable code
 and message. A busy daemon returns HTTP 429. Requests can retry when another
 operation finishes.
 
