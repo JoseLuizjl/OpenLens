@@ -187,7 +187,7 @@ impl Index {
             let values = encoder
                 .encode_pixels(&image)
                 .map_err(|error| Error::InvalidInput(error.to_string()))?;
-            let fingerprints = fingerprint_decoded(&bytes, image, FingerprintMode::Index)?;
+            let fingerprints = fingerprint_decoded(&bytes, &image, FingerprintMode::Index)?;
             let vector = VectorWrite::new(&space, values)?;
             Ok((fingerprints, Some(vector)))
         })

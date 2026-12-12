@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use manifest::validate_component;
 pub use manifest::{
     Artifact, ArtifactFormat, ImageLayout, ImageResize, Metric, ModelManifest, Preprocessing,
-    Provider, Representation, Tensor, TensorType,
+    Provider, Representation, RepresentationPurpose, Tensor, TensorType,
 };
 
 const MANIFEST_NAME: &str = "manifest.json";

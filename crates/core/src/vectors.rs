@@ -479,31 +479,15 @@ mod retrieval {
                 [],
                 |row| row.get(0),
             )?;
-            let (candidates, vectors_scanned) = match backend {
-                VectorBackend::Exact if schema_version(&transaction)? < 3 => (Vec::new(), 0),
-                VectorBackend::Exact => scan(
-                    &transaction,
-                    &self.directory,
-                    collection,
-                    &query,
-                    limit as usize,
-                )?,
-                #[cfg(feature = "ann")]
-                VectorBackend::Ann => scan_ann(
-                    &transaction,
-                    &self.directory,
-                    collection,
-                    generation,
-                    &query,
-                    limit as usize,
-                )?,
-                #[cfg(not(feature = "ann"))]
-                VectorBackend::Ann => {
-                    return Err(Error::InvalidInput(
-                        "ANN search requires an OpenLens build with --features ann".into(),
-                    ));
-                }
-            };
+            let (candidates, vectors_scanned) = rank_vectors(
+                &transaction,
+                &self.directory,
+                collection,
+                generation,
+                &query,
+                limit as usize,
+                backend,
+            )?;
             transaction.commit()?;
             Ok(VectorSearch {
                 schema_version: "1.0",
@@ -519,11 +503,7 @@ mod retrieval {
                 representation_id: embedding.representation_id,
                 backend,
                 metric: space.metric,
-                score_direction: if space.metric == Metric::Euclidean {
-                    "lower_is_closer"
-                } else {
-                    "higher_is_closer"
-                },
+                score_direction: score_direction(space.metric),
                 vectors_scanned,
                 candidates,
                 timing_ms: VectorSearchTiming {
@@ -531,6 +511,29 @@ mod retrieval {
                     scan: started.elapsed().as_secs_f64() * 1000.0,
                 },
             })
+        }
+    }
+
+    pub(crate) fn rank_vectors(
+        connection: &Connection,
+        directory: &Path,
+        collection: &str,
+        #[cfg_attr(not(feature = "ann"), allow(unused_variables))] generation: i64,
+        query: &VectorWrite<'_>,
+        limit: usize,
+        backend: VectorBackend,
+    ) -> Result<(Vec<VectorCandidate>, usize)> {
+        match backend {
+            VectorBackend::Exact if schema_version(connection)? < 3 => Ok((Vec::new(), 0)),
+            VectorBackend::Exact => scan(connection, directory, collection, query, limit),
+            #[cfg(feature = "ann")]
+            VectorBackend::Ann => {
+                scan_ann(connection, directory, collection, generation, query, limit)
+            }
+            #[cfg(not(feature = "ann"))]
+            VectorBackend::Ann => Err(Error::InvalidInput(
+                "ANN search requires an OpenLens build with --features ann".into(),
+            )),
         }
     }
 
@@ -660,6 +663,18 @@ mod retrieval {
             assert!(validate_values(&[f32::NAN], 1).is_err());
             assert!(validate_values(&[0.], 2).is_err());
         }
+    }
+}
+
+#[cfg(feature = "onnx")]
+pub(crate) use retrieval::rank_vectors;
+
+#[cfg(feature = "onnx")]
+pub(crate) fn score_direction(metric: crate::models::Metric) -> &'static str {
+    if metric == crate::models::Metric::Euclidean {
+        "lower_is_closer"
+    } else {
+        "higher_is_closer"
     }
 }
 
