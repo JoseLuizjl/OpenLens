@@ -1,0 +1,35 @@
+mod index;
+mod media;
+mod search;
+
+pub use index::{Index, IndexStats, IngestFailure, IngestReport};
+pub use search::{ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("{0}")]
+    InvalidIndex(String),
+    #[error("cannot access {path}: {source}")]
+    Io {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cannot decode image: {0}")]
+    Decode(#[from] image::ImageError),
+    #[error("index database error: {0}")]
+    Database(#[from] rusqlite::Error),
+}
+
+impl Error {
+    fn io(path: &std::path::Path, source: std::io::Error) -> Self {
+        Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

@@ -1,0 +1,69 @@
+# Implementation status
+
+The requirement IDs track independently verifiable behavior. `verified` requires
+an implementation and executed tests. A partially implemented requirement stays
+`in_progress` until its remaining acceptance checks pass.
+
+## Requirements
+
+| ID | Capability | State | Evidence or remaining work |
+|---|---|---|---|
+| FR-01 | Exact file identity | verified | BLAKE3 known vector and offline CLI round trip across processes |
+| FR-02 | Exact decoded-image identity | verified | Lossless re-encoding, EXIF rotation, GIF first frame, and decode limits |
+| FR-03 | Near-duplicate search | not_started | pHash, dHash, PDQ, copy model, transform evaluation |
+| FR-04 | Partial and collage matching | not_started | Regional descriptors and alignment evidence |
+| FR-05 | Instance retrieval | not_started | Instance descriptors and benchmark |
+| FR-06 | Semantic retrieval | not_started | Semantic encoder and separate result category |
+| FR-07 | Text-to-image | not_started | Compatible text encoder |
+| FR-08 | Image and text | not_started | Refinement and fusion |
+| FR-09 | Multiple query images | not_started | Grouped results and union/intersection |
+| FR-10 | OCR | not_started | Optional engine, indexing and bounding boxes |
+| FR-11 | Source discovery | not_started | URL, page and context records |
+| FR-12 | Provenance | not_started | Observations and uncertain derivation edges |
+| FR-13 | Movie, series and anime matches | not_started | Authorized title and PTS index |
+| FR-14 | Clip retrieval | not_started | Temporal alignment and altered clip evaluation |
+| FR-15 | Audio-assisted retrieval | not_started | Optional fingerprint backend and evidence fusion |
+| FR-16 | Local collections | in_progress | File and recursive folder ingest. Archives, watch, removal and reconciliation pending |
+| FR-17 | Web acquisition | not_started | Policy-aware crawling and archive import |
+| FR-18 | Bulk operations | not_started | Manifest contracts and persistent jobs |
+| FR-19 | Duplicate management | in_progress | Exact occurrences retained. Family management and export pending |
+| FR-20 | Result explanation | in_progress | Exact match class and observations. Scores, alignment and source evidence pending |
+| FR-21 | Index/model administration | in_progress | Init, stats and integrity check. Backup, migrations, optimization and model administration pending |
+| FR-22 | User interfaces | in_progress | Initial native CLI. Axum, OpenAPI and connected web app pending |
+| FR-23 | Filters | in_progress | Local collection scope. Additional filters and pagination pending |
+| FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
+| FR-25 | Open-set rejection | in_progress | Exact no-match. Calibrated rejection and hard negatives pending |
+| FR-26 | Provenance credentials | not_started | C2PA validation and status |
+| FR-27 | Evaluation | not_started | Reproducible reports, baselines and ablations |
+| FR-28 | Offline operation | in_progress | Offline exact path. Verify policy through network-capable integrations |
+
+## Roadmap
+
+| Phase | State | Exit evidence still required |
+|---|---|---|
+| 0. Foundation | in_progress | Local tests, lint and license inventory complete. Cross-platform CI to verify |
+| 1. Classical core | in_progress | Offline exact workflow survives restart. Perceptual fingerprints and their reference vectors remain |
+| 2. Neural core | not_started | SSCD and semantic encoder parity, registry, exact and ANN comparison |
+| 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
+| 4. Interfaces | not_started | API and browser E2E with real index and job events |
+| 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
+| 6. Web and provenance | not_started | Policy and provenance fixture tests, opt-in crawl |
+| 7. Scaling | not_started | Consistent snapshots, compaction/recovery and quality/resource measurements |
+| 8. Research prototypes | not_started | AVF, HRR, ARS, VPG and TVF baseline comparisons and ablations |
+| 9. Unified visual encoder | not_started | Reproducible training, export parity and held-out evaluation |
+| 10. Release hardening | not_started | Security audit, recovery, accessibility and reproducible packaging |
+| 11. Distributed extension | deferred_with_reason | Establish a measured need beyond the single-node design first |
+
+## Current verification
+
+On Windows x64 with Rust 1.100.0, `cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, and
+`cargo test --workspace --locked --offline` passed. The suite ran six decoder
+and digest unit tests and three real CLI integration tests. It verified restart
+persistence, collection scope, re-encoding, valid no-match, replacement, and
+configuration precedence. The [dependency inventory](dependencies.md) records
+the declared licenses in the resolved Windows graph.
+
+Next, collect the release-mode exact-search smoke baseline and implement
+versioned perceptual fingerprints with upstream comparison vectors. Model and
+dataset acquisition remain opt-in. FFmpeg was absent from the current PATH.
