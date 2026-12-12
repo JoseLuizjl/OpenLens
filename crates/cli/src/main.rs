@@ -113,6 +113,8 @@ enum CliError {
     Core(#[from] openlens_core::Error),
     #[error(transparent)]
     Model(#[from] ModelError),
+    #[error("{0}")]
+    Capability(String),
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
     #[error("cannot encode output: {0}")]
@@ -132,7 +134,7 @@ fn main() -> ExitCode {
                     openlens_core::Error::Database(_) | openlens_core::Error::InvalidIndex(_),
                 ) => 4,
                 CliError::Model(ModelError::Manifest(_)) => 2,
-                CliError::Model(ModelError::NotInstalled { .. }) => 3,
+                CliError::Model(ModelError::NotInstalled { .. }) | CliError::Capability(_) => 3,
                 CliError::Model(_) => 4,
                 CliError::Configuration(_) | CliError::Core(_) => 2,
                 _ => 1,
@@ -172,7 +174,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             output(
                 writer,
                 format,
-                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": ["exact_bytes", "exact_pixels", "copy_candidates"]}),
+                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": ["exact_bytes", "exact_pixels", "copy_candidates"], "onnx_cpu_build": cfg!(feature = "onnx")}),
                 |out| {
                     writeln!(out, "Index at {} ({state})", directory.display())?;
                     if let Some(diagnostic) = &diagnostic {

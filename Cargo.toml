@@ -15,6 +15,7 @@ clap = { version = "4.5", features = ["derive"] }
 directories = "6"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 imghash = "=2.0.0"
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-24"] }
 pdq-rs = "=1.0.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

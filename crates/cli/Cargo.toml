@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+onnx = ["openlens-core/onnx"]
+
 [dependencies]
 clap.workspace = true
 directories.workspace = true

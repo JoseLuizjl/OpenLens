@@ -13,8 +13,7 @@ openlens --offline --index ./data models verify my-encoder --revision v1
 
 An import leaves the source artifact untouched. Failed imports do not produce
 visible revisions. `models verify` exits with 3 for a missing revision and 4
-when the stored artifact fails verification. Runtime graph validation and
-execution are part of the neural retrieval phase.
+when the stored artifact fails verification.
 
 ## Manifest version 1
 
@@ -35,3 +34,29 @@ three `mean` and `std` entries in RGB order. Normalization uses pixel samples
 scaled to `[0, 1]`. Text manifests declare `kind: text`, a `version`, a
 `tokenizer` identifier, and `max_tokens`. The input tensors have integer dtype
 and shape `[batch, max_tokens]`.
+
+## CPU image inference
+
+Build the optional CPU command and point it at an installed model revision and
+a trusted local ONNX Runtime library that exposes API 24 or later.
+
+```sh
+cargo build --release --locked -p openlens --features onnx
+openlens --offline --index ./data --format json models embed my-encoder --revision v1 --image ./query.png --runtime /path/to/libonnxruntime.so
+```
+
+The command loads a verified single-file model, checks its float32 graph inputs
+and outputs against the manifest, applies the declared RGB preprocessing, and
+returns the embedding on stdout. The current adapter accepts a single image per
+call and supports both `nchw` and `nhwc`. It keeps query pixels in memory and
+configures ONNX Runtime with telemetry disabled and a single CPU thread. The
+adapter reads graphs of up to 512 MiB into memory and limits embeddings to
+65,536 dimensions.
+
+The integration test uses a generated Flatten graph and a known RGB fixture.
+Set `OPENLENS_TEST_ONNX_RUNTIME` to the absolute native library path before
+running the integration test.
+
+```sh
+cargo test -p openlens --features onnx --locked --test onnx_cpu -- --ignored
+```
