@@ -12,7 +12,7 @@ python -B benchmarks/exact_smoke.py target/release/openlens.exe --repetitions 20
 
 The corpus contained 32 generated 64 × 64 grayscale PNGs from
 `openlens-exact-smoke-v1`. Ingestion ran at 15.863 images/s including CLI launch.
-The SQLite index occupied 94,208 bytes with its sidecar files. All 60 measured
+The SQLite index directory occupied 94,208 bytes. All 60 measured
 queries returned the expected result and the index passed `index verify`.
 
 | Query | Samples | In-process search p50 / p95 / p99 (ms) | CLI p50 / p95 / p99 (ms) |

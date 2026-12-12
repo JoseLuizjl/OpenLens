@@ -13,6 +13,8 @@ cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc
 | `clap` | Argument parsing | MIT or Apache-2.0 |
 | `directories` | Platform-specific data locations | MIT or Apache-2.0 |
 | `image` | Decode PNG, JPEG, GIF, WebP | MIT or Apache-2.0 |
+| `imghash` | Reference pHash and dHash | MIT |
+| `pdq-rs` | PDQ bindings | MIT. Vendored ThreatExchange PDQ is BSD-licensed |
 | `rusqlite` | Index storage | MIT. The `bundled` feature builds public-domain SQLite |
 | `serde`, `serde_json` | Configuration and result serialization | MIT or Apache-2.0 |
 | `thiserror` | Typed errors | MIT or Apache-2.0 |

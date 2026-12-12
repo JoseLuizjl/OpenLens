@@ -2,16 +2,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use crate::media::{Fingerprints, fingerprint_file};
+use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
 use crate::{Error, Result};
 
 const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -66,10 +68,10 @@ impl Index {
             }
             transaction.execute_batch(include_str!("schema.sql"))?;
             transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         } else {
             validate_identity(application, version)?;
         }
+        migrate(&transaction, version)?;
         transaction.commit()?;
         index
             .connection
@@ -78,7 +80,16 @@ impl Index {
     }
 
     pub fn open(directory: &Path) -> Result<Self> {
-        Self::open_existing(directory, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        let mut index = Self::open_existing(directory, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        if schema_version(&index.connection)? < SCHEMA_VERSION {
+            let transaction = index
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version = schema_version(&transaction)?;
+            migrate(&transaction, version)?;
+            transaction.commit()?;
+        }
+        Ok(index)
     }
 
     pub fn open_read_only(directory: &Path) -> Result<Self> {
@@ -201,7 +212,7 @@ impl Index {
             report.failure(path, "file path is not valid Unicode".into());
             return Ok(());
         };
-        match fingerprint_file(path) {
+        match fingerprint_file(path, FingerprintMode::Index) {
             Ok(fingerprints) => {
                 if self.store(collection, path_string, &fingerprints)? {
                     report.indexed += 1;
@@ -225,9 +236,7 @@ impl Index {
             params![collection, path],
             |row| row.get(0),
         )?;
-        if previous.as_deref() == Some(byte_hash) {
-            return Ok(false);
-        }
+        let unchanged = previous.as_deref() == Some(byte_hash);
         transaction.execute(
             "INSERT INTO assets VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
             params![pixel_hash, key.width, key.height],
@@ -236,14 +245,37 @@ impl Index {
             "INSERT INTO encodings VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
             params![byte_hash, pixel_hash, key.size],
         )?;
+        let mut features_added = false;
+        if let Some(binary) = &key.binary {
+            let pdq = binary.pdq.as_ref();
+            let code = pdq
+                .and_then(|pdq| pdq.codes.first())
+                .map(|code| code.as_slice());
+            let quality = pdq.map(|pdq| pdq.quality);
+            features_added = transaction.execute(
+                "INSERT INTO binary_features_v1 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+                params![
+                    pixel_hash,
+                    binary.phash.as_slice(),
+                    binary.dhash.as_slice(),
+                    code,
+                    quality
+                ],
+            )? != 0;
+        }
+        if unchanged {
+            if features_added {
+                advance(&transaction)?;
+                transaction.commit()?;
+            }
+            return Ok(features_added);
+        }
         transaction.execute(
             "INSERT INTO occurrences (collection, path, byte_hash) VALUES (?1, ?2, ?3)
              ON CONFLICT (collection, path) DO UPDATE SET byte_hash = excluded.byte_hash, observed_at = excluded.observed_at",
             params![collection, path, byte_hash],
         )?;
         if let Some(previous) = previous {
-            use rusqlite::OptionalExtension;
-
             let old_asset: Option<Vec<u8>> = transaction.query_row(
                 "DELETE FROM encodings WHERE byte_hash = ?1 AND NOT EXISTS (SELECT 1 FROM occurrences WHERE byte_hash = ?1) RETURNING pixel_hash",
                 [previous],
@@ -262,11 +294,12 @@ impl Index {
     }
 
     pub fn stats(&self) -> Result<IndexStats> {
+        let version = schema_version(&self.connection)?;
         Ok(self.connection.query_row(
             "SELECT generation, (SELECT count(*) FROM collections), (SELECT count(*) FROM assets),
                     (SELECT count(*) FROM encodings), (SELECT count(*) FROM occurrences) FROM index_state WHERE singleton = 1",
             [],
-            |row| Ok(IndexStats { schema_version: SCHEMA_VERSION, generation: row.get(0)?, collections: row.get(1)?, assets: row.get(2)?, encodings: row.get(3)?, occurrences: row.get(4)? }),
+            |row| Ok(IndexStats { schema_version: version, generation: row.get(0)?, collections: row.get(1)?, assets: row.get(2)?, encodings: row.get(3)?, occurrences: row.get(4)? }),
         )?)
     }
 
@@ -305,8 +338,20 @@ impl IngestReport {
 
 fn identity(connection: &Connection) -> Result<(i64, i64)> {
     let application = connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version = schema_version(connection)?;
     Ok((application, version))
+}
+
+pub(crate) fn schema_version(connection: &Connection) -> Result<i64> {
+    Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
+    if version < 2 {
+        transaction.execute_batch(include_str!("schema_v2.sql"))?;
+        transaction.pragma_update(None, "user_version", 2)?;
+    }
+    Ok(())
 }
 
 fn validate_identity(application: i64, version: i64) -> Result<()> {
@@ -315,7 +360,7 @@ fn validate_identity(application: i64, version: i64) -> Result<()> {
             "database is not an OpenLens index".into(),
         ));
     }
-    if version != SCHEMA_VERSION {
+    if !(1..=SCHEMA_VERSION).contains(&version) {
         return Err(Error::InvalidIndex(format!(
             "unsupported OpenLens index schema version {version}"
         )));
@@ -352,4 +397,76 @@ fn has_image_extension(path: &Path) -> bool {
                 .iter()
                 .any(|supported| extension.eq_ignore_ascii_case(supported))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MatchType, SearchStatus};
+
+    #[test]
+    fn version_one_keeps_exact_results_and_accepts_perceptual_backfill() {
+        let root = tempfile::tempdir().unwrap();
+        let image = root.path().join("source.png");
+        image::GrayImage::from_fn(32, 32, |x, y| {
+            image::Luma([((x * 37 + y * 11) % 256) as u8])
+        })
+        .save(&image)
+        .unwrap();
+        let key = fingerprint_file(&image, FingerprintMode::Exact).unwrap();
+        let bytes = key.bytes.as_bytes().as_slice();
+        let pixels = key.pixels.as_bytes().as_slice();
+        let connection = Connection::open(root.path().join(DATABASE_NAME)).unwrap();
+        connection
+            .execute_batch(include_str!("schema.sql"))
+            .unwrap();
+        connection
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .execute("INSERT INTO assets VALUES (?1, 32, 32)", [pixels])
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO encodings VALUES (?1, ?2, ?3)",
+                params![bytes, pixels, key.size],
+            )
+            .unwrap();
+        let path = fs::canonicalize(&image).unwrap();
+        connection
+            .execute(
+                "INSERT INTO occurrences (collection, path, byte_hash) VALUES ('default', ?1, ?2)",
+                params![path.to_str().unwrap(), bytes],
+            )
+            .unwrap();
+        drop(connection);
+
+        let mut reader = Index::open_read_only(root.path()).unwrap();
+        assert_eq!(reader.stats().unwrap().schema_version, 1);
+        let exact = reader.search_exact(&image, "default", 20).unwrap();
+        assert_eq!(exact.matches[0].match_type, MatchType::ExactBytes);
+        assert_eq!(
+            reader.search_copy(&image, "default", 20).unwrap().status,
+            SearchStatus::Partial
+        );
+        drop(reader);
+
+        let mut writer = Index::open(root.path()).unwrap();
+        assert_eq!(writer.stats().unwrap().schema_version, 2);
+        assert_eq!(writer.ingest(&image, "default", false).unwrap().indexed, 1);
+        assert_eq!(
+            writer.ingest(&image, "default", false).unwrap().unchanged,
+            1
+        );
+        assert_eq!(writer.stats().unwrap().occurrences, 1);
+        let count: i64 = writer
+            .connection
+            .query_row("SELECT count(*) FROM binary_features_v1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        writer.verify().unwrap();
+    }
 }

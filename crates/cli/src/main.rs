@@ -54,14 +54,14 @@ enum Command {
         #[command(subcommand)]
         command: IndexCommand,
     },
-    /// Find exact file and decoded-pixel matches for an image.
+    /// Find exact image matches or perceptual copy candidates.
     Search {
         image: PathBuf,
         #[arg(long, default_value = "default")]
         collection: String,
         #[arg(long, value_enum, default_value = "exact")]
         intent: Intent,
-        /// Maximum number of occurrences to return.
+        /// Maximum exact occurrences and copy candidates to return.
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
@@ -70,6 +70,7 @@ enum Command {
 #[derive(Clone, Copy, ValueEnum)]
 enum Intent {
     Exact,
+    Copy,
 }
 
 #[derive(Subcommand)]
@@ -159,7 +160,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             output(
                 writer,
                 format,
-                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": ["exact_bytes", "exact_pixels"]}),
+                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": ["exact_bytes", "exact_pixels", "copy_candidates"]}),
                 |out| {
                     writeln!(out, "Index at {} ({state})", directory.display())?;
                     if let Some(diagnostic) = &diagnostic {
@@ -167,7 +168,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     }
                     writeln!(
                         out,
-                        "Local formats: JPEG, PNG, WebP, GIF\nRetrieval: exact bytes and canonical pixels"
+                        "Local formats: JPEG, PNG, WebP, GIF\nRetrieval: exact bytes, canonical pixels, and copy candidates"
                     )
                 },
             )?;
@@ -254,10 +255,11 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             let mut index = Index::open_read_only(&directory)?;
             let result = match intent {
                 Intent::Exact => index.search_exact(&image, &collection, limit)?,
+                Intent::Copy => index.search_copy(&image, &collection, limit)?,
             };
             output(writer, format, &result, |out| {
                 if result.matches.is_empty() {
-                    return writeln!(out, "No exact match in {}", result.collection);
+                    writeln!(out, "No exact match in {}", result.collection)?;
                 }
                 for hit in &result.matches {
                     writeln!(
@@ -269,9 +271,20 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         let evidence = match occurrence.match_type {
                             MatchType::ExactBytes => "same bytes",
                             MatchType::ExactPixels => "same pixels",
+                            MatchType::CopyCandidate => "candidate",
                         };
                         writeln!(out, "  {} ({evidence})", occurrence.path)?;
                     }
+                }
+                for candidate in &result.related {
+                    writeln!(
+                        out,
+                        "  {} (unverified copy candidate, PDQ distance {})",
+                        candidate.example_occurrence.path, candidate.scores.pdq_hamming
+                    )?;
+                }
+                for reason in &result.degraded_capabilities {
+                    writeln!(out, "Partial search: {reason}")?;
                 }
                 Ok(())
             })?;

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
+use crate::perceptual::BinaryFingerprints;
 use crate::{Error, Result};
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -18,9 +19,17 @@ pub(crate) struct Fingerprints {
     pub size: u32,
     pub width: u32,
     pub height: u32,
+    pub binary: Option<BinaryFingerprints>,
 }
 
-pub(crate) fn fingerprint_file(path: &Path) -> Result<Fingerprints> {
+#[derive(Clone, Copy)]
+pub(crate) enum FingerprintMode {
+    Exact,
+    Index,
+    CopyQuery,
+}
+
+pub(crate) fn fingerprint_file(path: &Path, mode: FingerprintMode) -> Result<Fingerprints> {
     let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
     if !metadata.is_file() {
         return Err(Error::InvalidInput("image must be a regular file".into()));
@@ -36,10 +45,10 @@ pub(crate) fn fingerprint_file(path: &Path) -> Result<Fingerprints> {
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| Error::io(path, error))?;
-    fingerprint(&bytes)
+    fingerprint(&bytes, mode)
 }
 
-fn fingerprint(bytes: &[u8]) -> Result<Fingerprints> {
+fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(Error::InvalidInput(
             "image exceeds the 32 MiB input limit".into(),
@@ -73,6 +82,11 @@ fn fingerprint(bytes: &[u8]) -> Result<Fingerprints> {
     let orientation = decoder.orientation()?;
     let mut decoded = DynamicImage::from_decoder(decoder)?;
     decoded.apply_orientation(orientation);
+    let binary = match mode {
+        FingerprintMode::Exact => None,
+        FingerprintMode::Index => Some(BinaryFingerprints::from_image(&decoded, false)?),
+        FingerprintMode::CopyQuery => Some(BinaryFingerprints::from_image(&decoded, true)?),
+    };
     let pixels = decoded.into_rgba16();
     let (width, height) = pixels.dimensions();
     let mut digest = blake3::Hasher::new();
@@ -93,14 +107,19 @@ fn fingerprint(bytes: &[u8]) -> Result<Fingerprints> {
         size: bytes.len().try_into().expect("input is bounded to 32 MiB"),
         width,
         height,
+        binary,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{fingerprint as fingerprint_bytes, *};
     use image::codecs::{gif::GifEncoder, jpeg::JpegEncoder, png::PngEncoder};
     use image::{ExtendedColorType, Frame, ImageEncoder, Rgba, RgbaImage};
+
+    fn fingerprint(bytes: &[u8]) -> Result<Fingerprints> {
+        fingerprint_bytes(bytes, FingerprintMode::Exact)
+    }
 
     fn png(raw: &[u8], width: u32, height: u32, color: ExtendedColorType) -> Vec<u8> {
         let mut encoded = Vec::new();
@@ -121,7 +140,7 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         file.as_file().set_len(MAX_BYTES + 1).unwrap();
         assert!(matches!(
-            fingerprint_file(file.path()),
+            fingerprint_file(file.path(), FingerprintMode::Exact),
             Err(Error::InvalidInput(_))
         ));
     }

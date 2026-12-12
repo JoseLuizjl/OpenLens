@@ -10,7 +10,7 @@ an implementation and executed tests. A partially implemented requirement stays
 |---|---|---|---|
 | FR-01 | Exact file identity | verified | BLAKE3 known vector and offline CLI round trip across processes |
 | FR-02 | Exact decoded-image identity | verified | Lossless re-encoding, EXIF rotation, GIF first frame, and decode limits |
-| FR-03 | Near-duplicate search | not_started | pHash, dHash, PDQ, copy model, transform evaluation |
+| FR-03 | Near-duplicate search | in_progress | Classical candidates via pHash, dHash and PDQ. Neural copy verification and held-out evaluation pending |
 | FR-04 | Partial and collage matching | not_started | Regional descriptors and alignment evidence |
 | FR-05 | Instance retrieval | not_started | Instance descriptors and benchmark |
 | FR-06 | Semantic retrieval | not_started | Semantic encoder and separate result category |
@@ -28,7 +28,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | FR-18 | Bulk operations | not_started | Manifest contracts and persistent jobs |
 | FR-19 | Duplicate management | in_progress | Exact occurrences retained. Family management and export pending |
 | FR-20 | Result explanation | in_progress | Exact match class and observations. Scores, alignment and source evidence pending |
-| FR-21 | Index/model administration | in_progress | Init, stats and integrity check. Backup, migrations, optimization and model administration pending |
+| FR-21 | Index/model administration | in_progress | Init, stats, integrity check and schema v1 backfill verified. Backup, optimization and model administration pending |
 | FR-22 | User interfaces | in_progress | Initial native CLI. Axum, OpenAPI and connected web app pending |
 | FR-23 | Filters | in_progress | Local collection scope. Additional filters and pagination pending |
 | FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
@@ -41,8 +41,8 @@ an implementation and executed tests. A partially implemented requirement stays
 
 | Phase | State | Exit evidence still required |
 |---|---|---|
-| 0. Foundation | in_progress | Local tests, lint and license inventory complete. Cross-platform CI to verify |
-| 1. Classical core | in_progress | Offline exact workflow survives restart. Perceptual fingerprints and their reference vectors remain |
+| 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
+| 1. Classical core | in_progress | Offline exact and copy paths verified on Windows. Latest release and cross-platform checks pending |
 | 2. Neural core | not_started | SSCD and semantic encoder parity, registry, exact and ANN comparison |
 | 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
@@ -66,10 +66,22 @@ the declared licenses in the resolved Windows graph.
 
 `cargo build --workspace --release --locked --offline` passed. The [release CLI
 smoke baseline](../benchmarks/results/exact-smoke-windows.md) verified 60 queries
-over 32 generated images. GitHub CI passed on Windows and Linux at `887e7c8`.
-macOS could not open SQLite indexes at paths below `/var`. The directory
-canonicalization fix needs a fresh matrix run.
+over 32 generated images. The first macOS CI run could not open SQLite indexes
+below `/var`. Canonicalizing the directory while retaining SQLite's database
+symlink check resolved the failure. All three GitHub CI jobs passed at `b652c4e`.
 
-Next, verify versioned perceptual fingerprints against reference vectors and
-exercise the copy search CLI on generated transforms. Model and dataset
-acquisition remain opt-in. FFmpeg was absent from the current PATH.
+The copy-search checkpoint passed the same offline test and Clippy commands on
+Windows with 13 tests. The tests exercised schema migration and backfill,
+resize and JPEG re-encoding, rotation and reflection, collection isolation, and
+low-information queries. The generated pHash and dHash vectors agreed with
+Python ImageHash 4.3.2 and Pillow 12.0.0. PDQ vectors came from the ThreatExchange
+C++ reference routine exposed by `pdq-rs`.
+
+The generated copy corpus retrieved 35 of 40 expected source families at rank
+five in the Windows debug build. All five misses occurred under combined
+rotation and reflection. The eight absent queries produced zero candidates.
+These metrics describe the small smoke corpus.
+
+Next, investigate the rotation/reflection misses, verify the release and CI
+matrix, then work on the model manifest and local artifact registry. Model and
+dataset acquisition remain opt-in. FFmpeg was absent from the current PATH.

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use image::{GrayImage, Luma, Rgb, RgbImage};
+use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 use serde_json::Value;
 
 fn invoke(index: &Path, args: &[&str]) -> Output {
@@ -169,4 +169,86 @@ fn resolves_index_by_flag_environment_then_config() {
         assert_eq!(result["index"], expected.to_str().unwrap());
         assert!(expected.join("openlens.sqlite3").is_file());
     }
+}
+
+#[test]
+fn copy_search_reports_transforms_as_unverified_candidates() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let index = sandbox.path().join("index");
+    let original = sandbox.path().join("original.png");
+    let resized = sandbox.path().join("resized.jpg");
+    let rotated = sandbox.path().join("rotated.png");
+    let flat = sandbox.path().join("flat.png");
+    let image = DynamicImage::ImageRgb8(RgbImage::from_fn(96, 96, |x, y| {
+        let a = ((x * 5 + y * 13 + (x ^ y) * 3 + (x * y) % 37) % 256) as u8;
+        let b = if (12..44).contains(&x) && (17..69).contains(&y) {
+            230
+        } else {
+            20
+        };
+        Rgb([a, b, a.saturating_add(40)])
+    }));
+    image.save(&original).unwrap();
+    image
+        .resize_exact(144, 144, image::imageops::FilterType::Lanczos3)
+        .save(&resized)
+        .unwrap();
+    image.rotate90().fliph().save(&rotated).unwrap();
+    GrayImage::from_pixel(96, 96, Luma([10]))
+        .save(&flat)
+        .unwrap();
+
+    success(&index, &["init"]);
+    success(&index, &["collection", "create", "empty"]);
+    success(&index, &["index", "add", original.to_str().unwrap()]);
+    let original_match = success(&index, &["search", original.to_str().unwrap()]);
+    let original_id = &original_match["matches"][0]["asset_id"];
+    for transformed in [&resized, &rotated] {
+        let search = ["search", transformed.to_str().unwrap(), "--intent", "copy"];
+        let result = success(&index, &search);
+        assert_eq!(result["status"], "partial", "{result}");
+        assert!(result["matches"].as_array().unwrap().is_empty());
+        let candidate = &result["related"][0];
+        assert_eq!(candidate["asset_id"], *original_id);
+        assert_eq!(candidate["match_type"], "copy_candidate");
+        assert_eq!(candidate["verification"], "unverified");
+        assert!(candidate["confidence"].is_null());
+        let scores = &candidate["scores"];
+        let pdq = scores["pdq_hamming"].as_u64().unwrap();
+        let phash = scores["phash_hamming"].as_u64().unwrap();
+        let dhash = scores["dhash_hamming"].as_u64().unwrap();
+        assert!(
+            pdq <= 31 || (phash <= 8 && dhash <= 12),
+            "{transformed:?}: {scores}"
+        );
+        if transformed == &rotated {
+            assert!(pdq <= 31, "rotated and mirrored fixture: {scores}");
+        }
+    }
+    let hidden = success(
+        &index,
+        &[
+            "search",
+            rotated.to_str().unwrap(),
+            "--intent",
+            "copy",
+            "--collection",
+            "empty",
+        ],
+    );
+    assert_eq!(hidden["status"], "no_match");
+    assert!(hidden["related"].as_array().unwrap().is_empty());
+
+    let low_quality = success(
+        &index,
+        &["search", flat.to_str().unwrap(), "--intent", "copy"],
+    );
+    assert_eq!(low_quality["status"], "partial");
+    assert!(low_quality["related"].as_array().unwrap().is_empty());
+    assert!(
+        !low_quality["degraded_capabilities"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }

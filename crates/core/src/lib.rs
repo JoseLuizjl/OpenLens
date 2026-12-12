@@ -1,9 +1,11 @@
 mod index;
 mod media;
+mod perceptual;
 mod search;
 
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
-pub use search::{ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
+pub use perceptual::BinaryDistances;
+pub use search::{CopyCandidate, ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +21,8 @@ pub enum Error {
     },
     #[error("cannot decode image: {0}")]
     Decode(#[from] image::ImageError),
+    #[error("cannot fingerprint image: {0}")]
+    Fingerprint(#[from] imghash::ImageHashError),
     #[error("index database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
