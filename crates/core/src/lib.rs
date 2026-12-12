@@ -1,5 +1,6 @@
 mod index;
 mod media;
+pub mod models;
 mod perceptual;
 mod search;
 
