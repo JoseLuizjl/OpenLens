@@ -40,9 +40,7 @@ The index stores fingerprints, dimensions, local paths, and observation times.
 Keep the data directory private if the paths identify sensitive material. Search
 queries are processed in memory. GIF search uses the decoded first frame.
 
-The [architecture](docs/architecture.md) describes the current runtime. The
-[implementation ledger](docs/IMPLEMENTATION_STATUS.md) tracks verification and
-open work.
+The [architecture overview](docs/architecture.md) describes how the pieces fit together.
 
 Optional builds support model-backed image retrieval. Use `--features onnx`
 for exact vector search or `--features ann` for collection-scoped HNSW with

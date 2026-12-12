@@ -1,8 +1,5 @@
 # Local model artifacts
 
-The [offline encoder parity guide](encoder-parity.md) describes comparing an
-installed ONNX revision with embeddings from an independent reference.
-
 Import an ONNX artifact and its manifest from local files. OpenLens copies the
 artifact into the index directory under `models/` and checks its declared size
 and SHA-256 digest before publishing the revision. Importing the same manifest
@@ -64,10 +61,6 @@ check before publishing the revision. A failed transfer can be retried with
 the same manifest. An already installed, matching revision is verified locally.
 Search and embedding use installed revisions. Network and policy errors exit
 with status 5.
-
-The Windows smoke test downloaded the repository's 118-byte generated ONNX
-fixture at `31462f6`, verified its SHA-256 offline, and rejected an incorrect
-digest without publishing that revision. [Pinned fixture](https://github.com/JoseLuizjl/OpenLens/blob/31462f67f4e9d090d33621c246d00899777e098acb93ef579b578e67e5289ea8/fixtures/onnx/flatten.onnx)
 
 ## CPU image inference
 
