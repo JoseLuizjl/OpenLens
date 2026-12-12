@@ -1,6 +1,7 @@
 mod http_error;
 mod preview;
 mod search;
+mod static_site;
 
 use std::io;
 use std::net::SocketAddr;
@@ -29,6 +30,12 @@ pub enum ServerError {
     NonLoopback,
     #[error(transparent)]
     Index(#[from] openlens_core::Error),
+    #[error("cannot load web bundle at {path}: {source}")]
+    Web {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("local HTTP server: {0}")]
     Io(#[from] io::Error),
 }
@@ -36,12 +43,20 @@ pub enum ServerError {
 pub fn run(
     index_directory: PathBuf,
     address: SocketAddr,
+    web_directory: Option<PathBuf>,
     ready: impl FnOnce(SocketAddr),
 ) -> Result<(), ServerError> {
     if !address.ip().is_loopback() {
         return Err(ServerError::NonLoopback);
     }
     Index::open_read_only(&index_directory)?;
+    let site = web_directory
+        .map(|path| {
+            static_site::Site::read(&path)
+                .map(Arc::new)
+                .map_err(|source| ServerError::Web { path, source })
+        })
+        .transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .worker_threads(ACTIVE_REQUESTS)
@@ -49,8 +64,10 @@ pub fn run(
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(address).await?;
         let address = listener.local_addr()?;
-        let state = ApiState::new(index_directory, address);
+        let state = ApiState::new(index_directory, address, site);
         let app = Router::new()
+            .route("/", get(static_site::index))
+            .route("/assets/{name}", get(static_site::asset))
             .route("/v1/health", get(health))
             .route("/v1/capabilities", get(capabilities))
             .route("/v1/collections", get(collections))
@@ -85,10 +102,15 @@ struct ApiState {
     default_authority: Option<Arc<str>>,
     origin: Arc<str>,
     slots: Arc<Semaphore>,
+    site: Option<Arc<static_site::Site>>,
 }
 
 impl ApiState {
-    fn new(index_directory: PathBuf, address: SocketAddr) -> Self {
+    fn new(
+        index_directory: PathBuf,
+        address: SocketAddr,
+        site: Option<Arc<static_site::Site>>,
+    ) -> Self {
         let authority = address.to_string();
         let default_authority: Option<Arc<str>> = (address.port() == 80)
             .then(|| authority.strip_suffix(":80").unwrap().to_owned().into());
@@ -102,6 +124,7 @@ impl ApiState {
             authority: authority.into(),
             default_authority,
             slots: Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
+            site,
         }
     }
 

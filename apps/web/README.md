@@ -1,0 +1,42 @@
+# OpenLens browser workspace
+
+Run these commands from the repository root using a Node version listed in
+`apps/web/package.json`.
+
+```sh
+npm --prefix apps/web ci --ignore-scripts
+npm --prefix apps/web run build
+cargo run --locked -p openlens --features daemon -- --offline --index ./data serve --web-dir ./apps/web/dist
+```
+
+Use the numeric loopback address printed by the daemon. Prepare the index with
+`openlens init` and `openlens index add` before starting the server.
+
+Choose, drop, or paste an image and select a collection. The crop editor
+accepts a dragged rectangle or numeric bounds. Exact results show the matched
+occurrences. Copy candidates show their individual Hamming distances and
+verification status.
+
+## Verification
+
+Regenerate the client types after changing the OpenAPI contract.
+
+```sh
+npm --prefix apps/web run schema
+npm --prefix apps/web run typecheck
+npm --prefix apps/web run lint -- --max-warnings 0
+npm --prefix apps/web run build
+```
+
+Playwright starts the daemon and creates a temporary CLI index. On Windows,
+use an installed Microsoft Edge with these commands from the repository root.
+
+```powershell
+cargo build --locked -p openlens --features daemon
+$env:OPENLENS_WEB_CLI = (Resolve-Path 'target/debug/openlens.exe').Path
+$env:OPENLENS_BROWSER_CHANNEL = 'msedge'
+npm --prefix apps/web test
+```
+
+For Playwright-managed Chromium, install it with `npx playwright install chromium`
+from `apps/web` and omit `OPENLENS_BROWSER_CHANNEL`.
