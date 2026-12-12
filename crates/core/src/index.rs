@@ -93,7 +93,14 @@ impl Index {
     }
 
     fn connect(directory: &Path, flags: OpenFlags) -> Result<Self> {
-        let path = directory.join(DATABASE_NAME);
+        // Resolve directory aliases such as macOS /var while still rejecting a linked database file.
+        let resolved = fs::canonicalize(directory).map_err(|error| {
+            Error::InvalidIndex(format!(
+                "cannot resolve index directory {}: {error}",
+                directory.display()
+            ))
+        })?;
+        let path = resolved.join(DATABASE_NAME);
         let connection =
             Connection::open_with_flags(&path, flags.union(OpenFlags::SQLITE_OPEN_NOFOLLOW))?;
         connection.busy_timeout(Duration::from_secs(5))?;
