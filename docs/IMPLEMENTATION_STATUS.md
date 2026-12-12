@@ -28,7 +28,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | FR-18 | Bulk operations | not_started | Manifest contracts and persistent jobs |
 | FR-19 | Duplicate management | in_progress | Exact occurrences retained. Family management and export pending |
 | FR-20 | Result explanation | in_progress | Exact match class and observations. Scores, alignment and source evidence pending |
-| FR-21 | Index/model administration | in_progress | Init, stats, integrity check and schema v1 backfill verified. Backup, optimization and model administration pending |
+| FR-21 | Index/model administration | in_progress | Init, stats, integrity, v1 backfill and offline model artifact lifecycle tested. Backup, optimization and remote model acquisition pending |
 | FR-22 | User interfaces | in_progress | Initial native CLI. Axum, OpenAPI and connected web app pending |
 | FR-23 | Filters | in_progress | Local collection scope. Additional filters and pagination pending |
 | FR-24 | Extensibility | not_started | Versioned interfaces at integration boundaries |
@@ -42,8 +42,8 @@ an implementation and executed tests. A partially implemented requirement stays
 | Phase | State | Exit evidence still required |
 |---|---|---|
 | 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
-| 1. Classical core | in_progress | Offline exact and copy paths verified in the Windows debug and release builds. Latest matrix pending |
-| 2. Neural core | not_started | SSCD and semantic encoder parity, registry, exact and ANN comparison |
+| 1. Classical core | verified | Offline exact and copy searches, persistent fingerprint vectors and schema migration. CI passed on Windows, Linux and macOS at `f845bd4`. Merged at `a471463` |
+| 2. Neural core | in_progress | Local artifact registry tested. CPU inference, SSCD and semantic encoder parity, exact and ANN comparison pending |
 | 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
 | 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
@@ -83,6 +83,12 @@ the physically transformed query retrieved all 40 sources and yielded no
 candidates for the eight absent queries. The complete Windows format, lint,
 test and release build checks passed after the change.
 
-Next, verify the corrected copy path on the CI matrix and implement the
-model manifest and local artifact registry. Model and dataset acquisition
-remain opt-in. FFmpeg was absent from the current PATH.
+The model registry adds versioned manifests, local artifact installation,
+listing, and SHA-256 verification. Two CLI tests passed on Windows. They
+covered a digest mismatch after installation, a failed import followed by a
+successful retry, an immutable revision conflict, and malformed manifests.
+
+Next, load a trusted local ONNX Runtime library, execute a generated graph to
+verify CPU tensor handling, and integrate the first real encoder once its
+checkpoint and license are approved. Model and dataset acquisition remain
+opt-in. FFmpeg was absent from the current PATH.

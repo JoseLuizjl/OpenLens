@@ -17,9 +17,10 @@ cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc
 | `pdq-rs` | PDQ bindings | MIT. Vendored ThreatExchange PDQ is BSD-licensed |
 | `rusqlite` | Index storage | MIT. The `bundled` feature builds public-domain SQLite |
 | `serde`, `serde_json` | Configuration and result serialization | MIT or Apache-2.0 |
+| `sha2` | Verification of imported model artifacts | MIT or Apache-2.0 |
 | `thiserror` | Typed errors | MIT or Apache-2.0 |
 | `walkdir` | Directory traversal | MIT or Unlicense |
-| `tempfile` | Isolated test fixtures | MIT or Apache-2.0 |
+| `tempfile` | Atomic model staging and isolated test fixtures | MIT or Apache-2.0 |
 
 The Windows graph includes `option-ext` under MPL-2.0 and `unicode-ident` under
 MIT or Apache-2.0 together with Unicode-3.0. Include applicable dependency

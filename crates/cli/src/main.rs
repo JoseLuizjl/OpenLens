@@ -1,10 +1,12 @@
 mod config;
+mod models;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use openlens_core::models::ModelError;
 use openlens_core::{Index, MatchType};
 use serde::Serialize;
 
@@ -53,6 +55,11 @@ enum Command {
     Index {
         #[command(subcommand)]
         command: IndexCommand,
+    },
+    /// Manage local model artifacts.
+    Models {
+        #[command(subcommand)]
+        command: models::ModelCommand,
     },
     /// Find exact image matches or perceptual copy candidates.
     Search {
@@ -104,6 +111,8 @@ enum CliError {
     Configuration(String),
     #[error(transparent)]
     Core(#[from] openlens_core::Error),
+    #[error(transparent)]
+    Model(#[from] ModelError),
     #[error("cannot write output: {0}")]
     Output(#[from] io::Error),
     #[error("cannot encode output: {0}")]
@@ -122,6 +131,9 @@ fn main() -> ExitCode {
                 CliError::Core(
                     openlens_core::Error::Database(_) | openlens_core::Error::InvalidIndex(_),
                 ) => 4,
+                CliError::Model(ModelError::Manifest(_)) => 2,
+                CliError::Model(ModelError::NotInstalled { .. }) => 3,
+                CliError::Model(_) => 4,
                 CliError::Configuration(_) | CliError::Core(_) => 2,
                 _ => 1,
             })
@@ -246,6 +258,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 )?;
             }
         },
+        Command::Models { command } => models::run(command, &directory, writer, format)?,
         Command::Search {
             image,
             collection,
