@@ -71,7 +71,7 @@ enum Command {
         /// Maximum matching occurrences or candidates to return.
         #[arg(long, default_value_t = 20)]
         limit: u32,
-        /// Select the backend for vector search. Defaults to exact.
+        /// Select the vector backend for vector or model-assisted copy search.
         #[arg(long, value_enum)]
         backend: Option<VectorSearchBackend>,
         #[command(flatten)]
@@ -380,7 +380,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             backend,
             encoder,
         } => {
-            if matches!(intent, Intent::Vector) {
+            let hybrid = matches!(intent, Intent::Copy) && encoder.model.is_some();
+            if matches!(intent, Intent::Vector) || hybrid {
                 #[cfg(feature = "onnx")]
                 {
                     use openlens_core::VectorBackend;
@@ -395,7 +396,39 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         }
                     };
                     let mut model = encoder.open(&directory)?;
-                    let result = Index::open_read_only(&directory)?.search_vectors_with(
+                    let mut index = Index::open_read_only(&directory)?;
+                    if hybrid {
+                        let result = index.search_hybrid_copy(
+                            &image,
+                            &collection,
+                            limit,
+                            &mut model,
+                            backend,
+                        )?;
+                        output(writer, format, &result, |out| {
+                            writeln!(
+                                out,
+                                "{} exact matches and {} unverified copy candidates in {}",
+                                result.matches.len(),
+                                result.related.len(),
+                                result.collection,
+                            )?;
+                            for hit in &result.matches {
+                                for occurrence in &hit.occurrences {
+                                    writeln!(out, "  {} (exact)", occurrence.path)?;
+                                }
+                            }
+                            for hit in &result.related {
+                                writeln!(out, "  {:.6}  {}", hit.rank_score, hit.example_path)?;
+                            }
+                            for reason in &result.degraded_capabilities {
+                                writeln!(out, "Partial search: {reason}")?;
+                            }
+                            Ok(())
+                        })?;
+                        return Ok(0);
+                    }
+                    let result = index.search_vectors_with(
                         &image,
                         &collection,
                         limit,
@@ -423,17 +456,17 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 }
                 #[cfg(not(feature = "onnx"))]
                 return Err(CliError::Capability(
-                    "vector search requires an OpenLens build with --features onnx".into(),
+                    "model-assisted search requires an OpenLens build with --features onnx".into(),
                 ));
             }
             if backend.is_some() {
                 return Err(CliError::Configuration(
-                    "use --intent vector with --backend".into(),
+                    "use --intent vector, or --intent copy with --model, with --backend".into(),
                 ));
             }
             if encoder.model.is_some() {
                 return Err(CliError::Configuration(
-                    "use --intent vector with --model".into(),
+                    "use --intent vector or --intent copy with --model".into(),
                 ));
             }
             let mut index = Index::open_read_only(&directory)?;

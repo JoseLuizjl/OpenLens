@@ -1,4 +1,6 @@
 mod ann;
+#[cfg(feature = "onnx")]
+mod hybrid;
 mod index;
 #[cfg(feature = "onnx")]
 pub mod inference;
@@ -10,6 +12,10 @@ mod vectors;
 
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;
+#[cfg(feature = "onnx")]
+pub use hybrid::{
+    CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
+};
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use perceptual::BinaryDistances;
 pub use search::{CopyCandidate, ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};

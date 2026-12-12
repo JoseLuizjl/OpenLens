@@ -10,7 +10,7 @@ an implementation and executed tests. A partially implemented requirement stays
 |---|---|---|---|
 | FR-01 | Exact file identity | verified | BLAKE3 known vector and offline CLI round trip across processes |
 | FR-02 | Exact decoded-image identity | verified | Lossless re-encoding, EXIF rotation, GIF first frame, and decode limits |
-| FR-03 | Near-duplicate search | in_progress | Classical candidates via pHash, dHash and PDQ. Neural copy verification and held-out evaluation pending |
+| FR-03 | Near-duplicate search | in_progress | pHash, dHash and PDQ candidates and model-assisted rank fusion verified with a generated ONNX fixture. Neural copy verification and held-out evaluation remain pending |
 | FR-04 | Partial and collage matching | not_started | Regional descriptors and alignment evidence |
 | FR-05 | Instance retrieval | not_started | Instance descriptors and benchmark |
 | FR-06 | Semantic retrieval | not_started | Semantic encoder and separate result category |
@@ -44,7 +44,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
 | 1. Classical core | verified | Offline exact and copy searches, persistent fingerprint vectors and schema migration. CI passed on Windows, Linux and macOS at `f845bd4`. Merged at `a471463` |
 | 2. Neural core | in_progress | Registry, CPU inference, exact and ANN vector retrieval, fixture parity, and explicit artifact downloads. Real copy and semantic encoder verification pending |
-| 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
+| 3. Hybrid retrieval | in_progress | Perceptual and neural copy candidates fused in one index snapshot. Instance retrieval, regional verification and held-out rejection remain pending |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
 | 5. Video and audio | not_started | Authorized fixture title/time and edited clip matches |
 | 6. Web and provenance | not_started | Policy and provenance fixture tests, opt-in crawl |
@@ -120,6 +120,13 @@ generated embeddings at float32 precision and all nearest neighbors in the
 Linux CI run. It detected a swapped reference vector and rejected a mismatched
 artifact digest. The parity harness merged at `656286b` and ANN merged at
 `10d2ba1`. The combined Windows, Linux, and macOS CI run passed at `10d2ba1`.
+
+Model-assisted copy search passed 18 default and 26 all-feature tests on
+Windows with ONNX Runtime 1.32.0. The real CLI preserved both channel ranks,
+returned identical fused rankings with exact and ANN backends, skipped neural
+ranking for exact matches, and scoped candidates to the selected collection.
+An absent query with vector candidates produced no accepted identity. This
+checkpoint used the generated Flatten graph.
 
 Opt-in HTTPS acquisition passed 22 download-feature tests on Windows. They
 covered offline mode, public destination and redirect policy, DNS answers,

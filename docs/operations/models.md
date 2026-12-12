@@ -28,7 +28,7 @@ when the stored artifact fails verification.
 | `artifact` | `format` is `onnx`. `size_bytes` is positive, `sha256` is 64 lowercase hex characters, and `source` is optional provenance text |
 | `providers` | One or more of `cpu`, `cuda`, `directml`, `coreml`, as declared by the publisher |
 | `inputs`, `output` | Tensor names, dtypes, and shapes. `null` on the first axis declares dynamic batching. The embedding output has shape `[batch, dimensions]` |
-| `representation` | A versioned space identifier `id`, `metric` (`cosine`, `dot`, or `euclidean`), and a `unit_normalized` flag |
+| `representation` | A versioned space identifier `id`, `metric` (`cosine`, `dot`, or `euclidean`), a `unit_normalized` flag, and an optional `purpose` (`copy`, `instance`, or `semantic`) |
 | `preprocessing` | Versioned `image` or `text` parameters matching the input tensor contract |
 
 Image manifests declare `kind: image`, a `version`, `width`, `height`, `layout`
@@ -127,6 +127,29 @@ file invisible to readers. Retrying the same write reuses its segment. Files
 whose references were removed by rollback or asset replacement may remain on
 disk until compaction is available. The reference algorithm is a flat scan for
 small corpora.
+
+## Model-assisted copy search
+
+Use the same installed copy model revision for ingest and search. Its manifest
+must declare `representation.purpose` as `copy`. Existing manifests without a
+purpose still support explicit vector search and keep their stored identities.
+
+```sh
+openlens --offline --index ./data --format json search ./query.png --intent copy --limit 10 --model my-copy-encoder --revision v1 --runtime /path/to/libonnxruntime.so
+```
+
+An exact result skips neural ranking. Otherwise the two routes read one
+collection snapshot and each returns up to `--limit` candidates. Candidates with
+the same canonical asset ID share one result. Each available rank contributes
+`1 / (60 + rank)` to the rank score, with ranks starting at one. JSON preserves
+both ranks, the binary distances, and the underlying vector score and metric
+direction. A missing rank is null. Equal rank scores are ordered by asset ID.
+ANN is available through `--backend ann` after building the collection graph.
+
+Fused candidates carry null confidence and an `unverified` label. A query can
+return these candidates with status `partial` even if its source is absent.
+An empty vector route reports missing coverage. Calibration and copy acceptance
+thresholds require a held-out evaluation.
 
 ## Approximate vector retrieval
 

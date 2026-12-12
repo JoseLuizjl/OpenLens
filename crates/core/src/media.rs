@@ -95,20 +95,26 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
 }
 
 fn fingerprint(bytes: &[u8], mode: FingerprintMode) -> Result<Fingerprints> {
-    fingerprint_decoded(bytes, decode(bytes)?, mode)
+    fingerprint_decoded(bytes, &decode(bytes)?, mode)
 }
 
 pub(crate) fn fingerprint_decoded(
     bytes: &[u8],
-    decoded: DynamicImage,
+    decoded: &DynamicImage,
     mode: FingerprintMode,
 ) -> Result<Fingerprints> {
     let binary = match mode {
         FingerprintMode::Exact => None,
-        FingerprintMode::Index => Some(BinaryFingerprints::from_image(&decoded, false)?),
-        FingerprintMode::CopyQuery => Some(BinaryFingerprints::from_image(&decoded, true)?),
+        FingerprintMode::Index => Some(BinaryFingerprints::from_image(decoded, false)?),
+        FingerprintMode::CopyQuery => Some(BinaryFingerprints::from_image(decoded, true)?),
     };
-    let pixels = decoded.into_rgba16();
+    let converted;
+    let pixels = if let Some(pixels) = decoded.as_rgba16() {
+        pixels
+    } else {
+        converted = decoded.to_rgba16();
+        &converted
+    };
     let (width, height) = pixels.dimensions();
     let mut digest = blake3::Hasher::new();
     digest.update(PIXEL_DOMAIN);

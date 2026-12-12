@@ -2,11 +2,11 @@ use std::collections::BinaryHeap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::index::{require_collection, schema_version};
-use crate::media::{FingerprintMode, fingerprint_file};
+use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
 use crate::perceptual::{BinaryDistances, BinaryFingerprints};
 use crate::{Error, Index, Result};
 
@@ -93,97 +93,113 @@ impl Index {
         limit: u32,
         mode: FingerprintMode,
     ) -> Result<SearchResponse> {
-        if !(1..=100).contains(&limit) {
-            return Err(Error::InvalidInput(
-                "occurrence limit must be between 1 and 100".into(),
-            ));
-        }
+        validate_occurrence_limit(limit)?;
         let start = Instant::now();
         let query = fingerprint_file(path, mode)?;
         let snapshot = self.connection.transaction()?;
-        require_collection(&snapshot, collection)?;
-        let generation = snapshot.query_row(
-            "SELECT generation FROM index_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )?;
-        let byte_hash = query.bytes.as_bytes().as_slice();
-        let pixel_hash = query.pixels.as_bytes().as_slice();
-        let occurrence_count: i64 = snapshot.query_row(
+        let result = search_fingerprints(&snapshot, collection, limit, &query, start)?;
+        snapshot.commit()?;
+        Ok(result)
+    }
+}
+
+pub(crate) fn validate_occurrence_limit(limit: u32) -> Result<()> {
+    if !(1..=100).contains(&limit) {
+        return Err(Error::InvalidInput(
+            "occurrence limit must be between 1 and 100".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn search_fingerprints(
+    snapshot: &Connection,
+    collection: &str,
+    limit: u32,
+    query: &Fingerprints,
+    start: Instant,
+) -> Result<SearchResponse> {
+    require_collection(snapshot, collection)?;
+    let generation = snapshot.query_row(
+        "SELECT generation FROM index_state WHERE singleton = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    let byte_hash = query.bytes.as_bytes().as_slice();
+    let pixel_hash = query.pixels.as_bytes().as_slice();
+    let occurrence_count: i64 = snapshot.query_row(
             "SELECT count(*) FROM encodings e JOIN occurrences o USING (byte_hash) WHERE e.pixel_hash = ?1 AND o.collection = ?2",
             params![pixel_hash, collection],
             |row| row.get(0),
         )?;
-        let mut matches = Vec::new();
-        if occurrence_count != 0 {
-            let mut statement = snapshot.prepare(
-                "SELECT o.path, o.observed_at, o.byte_hash = ?3 AS exact_bytes
+    let mut matches = Vec::new();
+    if occurrence_count != 0 {
+        let mut statement = snapshot.prepare(
+            "SELECT o.path, o.observed_at, o.byte_hash = ?3 AS exact_bytes
                  FROM encodings e JOIN occurrences o USING (byte_hash)
                  WHERE e.pixel_hash = ?1 AND o.collection = ?2
                  ORDER BY exact_bytes DESC, o.path LIMIT ?4",
-            )?;
-            let occurrences = statement
-                .query_map(params![pixel_hash, collection, byte_hash, limit], |row| {
-                    let exact_bytes: bool = row.get(2)?;
-                    Ok(Occurrence {
-                        path: row.get(0)?,
-                        observed_at: row.get(1)?,
-                        match_type: if exact_bytes {
-                            MatchType::ExactBytes
-                        } else {
-                            MatchType::ExactPixels
-                        },
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            matches.push(ExactMatch {
-                asset_id: query.pixels.to_hex().to_string(),
-                match_type: occurrences[0].match_type,
-                width: query.width,
-                height: query.height,
-                confidence: None,
-                occurrence_count,
-                occurrences,
-            });
-        }
-        let mut degraded_capabilities = Vec::new();
-        let related = if let Some(binary) = &query.binary {
-            copy_candidates(
-                &snapshot,
-                collection,
-                limit,
-                binary,
-                query.pixels.as_bytes(),
-                &mut degraded_capabilities,
-            )?
-        } else {
-            Vec::new()
-        };
-        snapshot.commit()?;
-        let status =
-            if !degraded_capabilities.is_empty() || (matches.is_empty() && !related.is_empty()) {
-                SearchStatus::Partial
-            } else if matches.is_empty() {
-                SearchStatus::NoMatch
-            } else {
-                SearchStatus::Match
-            };
-        Ok(SearchResponse {
-            schema_version: "1.0",
-            status,
-            collection: collection.to_owned(),
-            generation,
-            intent: if query.binary.is_some() {
-                "copy"
-            } else {
-                "exact"
-            },
-            matches,
-            related,
-            degraded_capabilities,
-            elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
-        })
+        )?;
+        let occurrences = statement
+            .query_map(params![pixel_hash, collection, byte_hash, limit], |row| {
+                let exact_bytes: bool = row.get(2)?;
+                Ok(Occurrence {
+                    path: row.get(0)?,
+                    observed_at: row.get(1)?,
+                    match_type: if exact_bytes {
+                        MatchType::ExactBytes
+                    } else {
+                        MatchType::ExactPixels
+                    },
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        matches.push(ExactMatch {
+            asset_id: query.pixels.to_hex().to_string(),
+            match_type: occurrences[0].match_type,
+            width: query.width,
+            height: query.height,
+            confidence: None,
+            occurrence_count,
+            occurrences,
+        });
     }
+    let mut degraded_capabilities = Vec::new();
+    let related = if let Some(binary) = &query.binary {
+        copy_candidates(
+            snapshot,
+            collection,
+            limit,
+            binary,
+            query.pixels.as_bytes(),
+            &mut degraded_capabilities,
+        )?
+    } else {
+        Vec::new()
+    };
+    let status = if !degraded_capabilities.is_empty() || (matches.is_empty() && !related.is_empty())
+    {
+        SearchStatus::Partial
+    } else if matches.is_empty() {
+        SearchStatus::NoMatch
+    } else {
+        SearchStatus::Match
+    };
+    Ok(SearchResponse {
+        schema_version: "1.0",
+        status,
+        collection: collection.to_owned(),
+        generation,
+        intent: if query.binary.is_some() {
+            "copy"
+        } else {
+            "exact"
+        },
+        matches,
+        related,
+        degraded_capabilities,
+        elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+    })
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
