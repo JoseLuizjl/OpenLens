@@ -42,7 +42,7 @@ an implementation and executed tests. A partially implemented requirement stays
 | Phase | State | Exit evidence still required |
 |---|---|---|
 | 0. Foundation | verified | Configuration, error contracts, fixtures and dependency inventory. CI passed on Windows, Linux and macOS at `b652c4e` |
-| 1. Classical core | in_progress | Offline exact and copy paths verified on Windows. Latest release and cross-platform checks pending |
+| 1. Classical core | in_progress | Offline exact and copy paths verified in the Windows debug and release builds. Latest matrix pending |
 | 2. Neural core | not_started | SSCD and semantic encoder parity, registry, exact and ANN comparison |
 | 3. Hybrid retrieval | not_started | Instance and regional verification, fusion and held-out rejection |
 | 4. Interfaces | not_started | API and browser E2E with real index and job events |
@@ -77,11 +77,12 @@ low-information queries. The generated pHash and dHash vectors agreed with
 Python ImageHash 4.3.2 and Pillow 12.0.0. PDQ vectors came from the ThreatExchange
 C++ reference routine exposed by `pdq-rs`.
 
-The generated copy corpus retrieved 35 of 40 expected source families at rank
-five in the Windows debug build. All five misses occurred under combined
-rotation and reflection. The eight absent queries produced zero candidates.
-These metrics describe the small smoke corpus.
+The [copy smoke benchmark](../benchmarks/results/copy-smoke-windows.md) exposed
+five rotation/reflection misses under DCT-estimated PDQ variants. Rehashing
+the physically transformed query retrieved all 40 sources and yielded no
+candidates for the eight absent queries. The complete Windows format, lint,
+test and release build checks passed after the change.
 
-Next, investigate the rotation/reflection misses, verify the release and CI
-matrix, then work on the model manifest and local artifact registry. Model and
-dataset acquisition remain opt-in. FFmpeg was absent from the current PATH.
+Next, verify the corrected copy path on the CI matrix and implement the
+model manifest and local artifact registry. Model and dataset acquisition
+remain opt-in. FFmpeg was absent from the current PATH.

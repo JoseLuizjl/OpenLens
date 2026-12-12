@@ -6,6 +6,7 @@ const MIN_QUALITY: u8 = 50;
 const MAX_PDQ_DISTANCE: u32 = 31;
 const MAX_PHASH_DISTANCE: u32 = 8;
 const MAX_DHASH_DISTANCE: u32 = 12;
+const PDQ_THUMBNAIL_LIMIT: u32 = 512;
 
 pub(crate) struct BinaryFingerprints {
     pub phash: [u8; 8],
@@ -32,26 +33,7 @@ impl BinaryFingerprints {
     ) -> Result<Self, imghash::ImageHashError> {
         let phash = pack(PerceptualHasher::default().hash_from_img(image)?);
         let dhash = pack(DifferenceHasher::default().hash_from_img(image)?);
-        let pdq = if dihedral {
-            pdq_rs::pdq_dihedral_hash_rgb(image).map(|(variants, quality)| PdqSignatures {
-                quality: quality.clamp(0, 100) as u8,
-                codes: vec![
-                    variants.original.bits,
-                    variants.rotate90.bits,
-                    variants.rotate180.bits,
-                    variants.rotate270.bits,
-                    variants.flip_x.bits,
-                    variants.flip_y.bits,
-                    variants.flip_plus1.bits,
-                    variants.flip_minus1.bits,
-                ],
-            })
-        } else {
-            pdq_rs::pdq_hash_rgb(image).map(|(native, quality)| PdqSignatures {
-                quality: quality.clamp(0, 100) as u8,
-                codes: vec![native.bits],
-            })
-        };
+        let pdq = pdq_signatures(image, dihedral);
         Ok(Self { phash, dhash, pdq })
     }
 
@@ -88,6 +70,35 @@ impl BinaryFingerprints {
             dhash_hamming,
         })
     }
+}
+
+fn pdq_signatures(image: &DynamicImage, dihedral: bool) -> Option<PdqSignatures> {
+    let width = image.width().min(PDQ_THUMBNAIL_LIMIT);
+    let height = image.height().min(PDQ_THUMBNAIL_LIMIT);
+    let thumbnail = ((width, height) != (image.width(), image.height()))
+        .then(|| image.thumbnail_exact(width, height));
+    let bounded_image = thumbnail.as_ref().unwrap_or(image);
+    let (native, quality) = pdq_rs::pdq_hash_rgb_full(bounded_image)?;
+    let quality = quality.clamp(0, 100) as u8;
+    let mut codes = vec![native.bits];
+    if dihedral && quality >= MIN_QUALITY {
+        // Reference PDQ's DCT-only variants can drift from rehashing the transformed pixels.
+        let transforms: [fn(&DynamicImage) -> DynamicImage; 7] = [
+            DynamicImage::rotate90,
+            DynamicImage::rotate180,
+            DynamicImage::rotate270,
+            DynamicImage::fliph,
+            DynamicImage::flipv,
+            |image| image.rotate90().fliph(),
+            |image| image.rotate90().flipv(),
+        ];
+        codes.reserve(transforms.len());
+        for transform in transforms {
+            let (hash, _) = pdq_rs::pdq_hash_rgb_full(&transform(bounded_image))?;
+            codes.push(hash.bits);
+        }
+    }
+    Some(PdqSignatures { quality, codes })
 }
 
 fn pack(hash: ImageHash) -> [u8; 8] {

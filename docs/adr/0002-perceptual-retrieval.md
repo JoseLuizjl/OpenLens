@@ -11,8 +11,10 @@ parameters or implementations change. The binding requires C++ and `libclang`.
 The generated texture in the Rust vector test also produced the expected pHash
 and dHash in Python ImageHash 4.3.2 with Pillow 12.0.0.
 
-Copy search computes the eight dihedral PDQ signatures for the query. pHash and
-dHash use the oriented input. The initial candidate gate uses PDQ quality of at
+Copy search hashes the bounded query thumbnail in all eight dihedral
+orientations. Rehashing transformed pixels avoids drift from estimating variants
+in the DCT domain. Indexed PDQ codes keep the original pixel orientation. pHash
+and dHash use the oriented input. The initial candidate gate uses PDQ quality of at
 least 50 on both sides and either a PDQ distance of at most 31 bits to any
 variant or pHash and dHash distances of at most 8 and 12 bits, respectively.
 These thresholds are provisional. Scores are lower-is-closer Hamming distances

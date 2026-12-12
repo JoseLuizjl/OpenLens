@@ -222,7 +222,7 @@ fn copy_search_reports_transforms_as_unverified_candidates() {
             "{transformed:?}: {scores}"
         );
         if transformed == &rotated {
-            assert!(pdq <= 31, "rotated and mirrored fixture: {scores}");
+            assert_eq!(pdq, 0, "rotated and mirrored fixture: {scores}");
         }
     }
     let hidden = success(
