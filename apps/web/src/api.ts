@@ -52,3 +52,8 @@ export function searchImage(
   const query = new URLSearchParams({ intent, collection, limit: String(limit) });
   return request<SearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
 }
+
+export function assetPreviewUrl(assetId: string, collection: string): string {
+  const query = new URLSearchParams({ collection });
+  return "/v1/assets/" + encodeURIComponent(assetId) + "/preview?" + query.toString();
+}
