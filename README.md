@@ -42,6 +42,9 @@ queries are processed in memory. GIF search uses the decoded first frame.
 
 The [architecture overview](docs/architecture.md) describes how the pieces fit together.
 
+The optional `daemon` feature provides a loopback HTTP API for the same local
+index. Setup and request examples are in the [HTTP API guide](docs/operations/api.md).
+
 Optional builds support model-backed image retrieval. Use `--features onnx`
 for exact vector search or `--features ann` for collection-scoped HNSW with
 full-precision reranking. Setup and commands are in the [local model guide](docs/operations/models.md).
