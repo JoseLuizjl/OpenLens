@@ -72,7 +72,7 @@ enum Command {
         #[arg(long, value_name = "DIST")]
         web_dir: Option<PathBuf>,
     },
-    /// Find exact matches, perceptual copies, or nearest vectors.
+    /// Find exact matches, perceptual copies, image regions, or nearest vectors.
     Search {
         #[arg(required_unless_present = "batch")]
         image: Option<PathBuf>,
@@ -102,6 +102,7 @@ enum Command {
 enum Intent {
     Exact,
     Copy,
+    Partial,
     Vector,
 }
 
@@ -172,6 +173,9 @@ enum IndexCommand {
         /// Include subdirectories.
         #[arg(long)]
         recursive: bool,
+        /// Index local features for partial and collage search.
+        #[arg(long, conflicts_with = "manifest")]
+        regions: bool,
         #[command(flatten)]
         encoder: EncoderArgs,
     },
@@ -277,6 +281,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             if cfg!(feature = "ann") {
                 retrieval.push("ann_vectors");
             }
+            if cfg!(feature = "regions") {
+                retrieval.push("regional_matches");
+            }
             output(
                 writer,
                 format,
@@ -325,6 +332,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 cancel_file,
                 collection,
                 recursive,
+                regions,
                 encoder,
             } => {
                 if let Some(manifest) = manifest {
@@ -348,21 +356,44 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     );
                 }
                 let path = path.expect("clap requires a path when no manifest is supplied");
+                if regions && !cfg!(feature = "regions") {
+                    return Err(CliError::Capability(
+                        "regional indexing requires an OpenLens build with --features regions"
+                            .into(),
+                    ));
+                }
                 let report = if encoder.model.is_some() {
                     #[cfg(feature = "onnx")]
                     {
                         let mut model = encoder.open(&directory)?;
-                        Index::open(&directory)?.ingest_vectors(
-                            &path,
-                            &collection,
-                            recursive,
-                            &mut model,
-                        )?
+                        let mut index = Index::open(&directory)?;
+                        #[cfg(feature = "regions")]
+                        let report = if regions {
+                            index.ingest_vectors_and_regions(
+                                &path,
+                                &collection,
+                                recursive,
+                                &mut model,
+                            )?
+                        } else {
+                            index.ingest_vectors(&path, &collection, recursive, &mut model)?
+                        };
+                        #[cfg(not(feature = "regions"))]
+                        let report =
+                            index.ingest_vectors(&path, &collection, recursive, &mut model)?;
+                        report
                     }
                     #[cfg(not(feature = "onnx"))]
                     return Err(CliError::Capability(
                         "vector indexing requires an OpenLens build with --features onnx".into(),
                     ));
+                } else if regions {
+                    #[cfg(feature = "regions")]
+                    {
+                        Index::open(&directory)?.ingest_regions(&path, &collection, recursive)?
+                    }
+                    #[cfg(not(feature = "regions"))]
+                    unreachable!("regional builds are checked before ingestion");
                 } else {
                     Index::open(&directory)?.ingest(&path, &collection, recursive)?
                 };
@@ -476,7 +507,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         let result = match batch::batch_intent(item.intent.unwrap_or(intent))? {
                             Intent::Exact => index.search_exact(&path, collection, limit)?,
                             Intent::Copy => index.search_copy(&path, collection, limit)?,
-                            Intent::Vector => unreachable!("unsupported batch intent"),
+                            Intent::Vector | Intent::Partial => {
+                                unreachable!("unsupported batch intent")
+                            }
                         };
                         let partial = result.status == openlens_core::SearchStatus::Partial;
                         Ok((result, partial))
@@ -484,6 +517,54 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 );
             }
             let image = image.expect("clap requires an image when no batch is supplied");
+            if matches!(intent, Intent::Partial) {
+                if backend.is_some() || encoder.model.is_some() {
+                    return Err(CliError::Configuration(
+                        "use --intent vector or --intent copy with --model for encoder-backed search".into(),
+                    ));
+                }
+                #[cfg(feature = "regions")]
+                {
+                    let result = Index::open_read_only(&directory)?.search_regions(
+                        &image,
+                        &collection,
+                        limit,
+                    )?;
+                    output(writer, format, &result, |out| {
+                        writeln!(
+                            out,
+                            "{} regional matches in {} ({} candidates checked)",
+                            result.matches.len(),
+                            result.collection,
+                            result.candidate_count
+                        )?;
+                        if result.status == "regional_index_missing" {
+                            writeln!(
+                                out,
+                                "Run index add with --regions to populate this collection"
+                            )?;
+                        }
+                        if result.status == "insufficient_detail" {
+                            writeln!(out, "The query has too few local features")?;
+                        }
+                        for candidate in &result.matches {
+                            writeln!(
+                                out,
+                                "  {} inliers, {:.2} px reprojection error  {}",
+                                candidate.alignment.inliers,
+                                candidate.alignment.reprojection_rmse_px,
+                                candidate.example_path
+                            )?;
+                        }
+                        Ok(())
+                    })?;
+                    return Ok(0);
+                }
+                #[cfg(not(feature = "regions"))]
+                return Err(CliError::Capability(
+                    "partial search requires an OpenLens build with --features regions".into(),
+                ));
+            }
             let hybrid = matches!(intent, Intent::Copy) && encoder.model.is_some();
             if matches!(intent, Intent::Vector) || hybrid {
                 #[cfg(feature = "onnx")]
@@ -577,6 +658,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             let result = match intent {
                 Intent::Exact => index.search_exact(&image, &collection, limit)?,
                 Intent::Copy => index.search_copy(&image, &collection, limit)?,
+                Intent::Partial => unreachable!("partial search returns separately"),
                 Intent::Vector => unreachable!("vector search returns separately"),
             };
             output(writer, format, &result, |out| {

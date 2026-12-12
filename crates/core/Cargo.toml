@@ -11,6 +11,7 @@ repository.workspace = true
 ann = ["onnx", "dep:usearch"]
 model-download = ["dep:reqwest", "dep:robotstxt", "dep:tokio"]
 onnx = ["dep:ort"]
+regions = ["dep:purevision-core", "dep:purevision-features"]
 
 [dependencies]
 blake3.workspace = true
@@ -18,6 +19,8 @@ image.workspace = true
 imghash.workspace = true
 ort = { workspace = true, optional = true }
 pdq-rs.workspace = true
+purevision-core = { workspace = true, optional = true }
+purevision-features = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 robotstxt = { workspace = true, optional = true }
 rusqlite.workspace = true

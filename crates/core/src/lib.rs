@@ -10,6 +10,7 @@ mod perceptual;
 #[cfg(feature = "onnx")]
 mod pillow_resize;
 mod preview;
+mod regions;
 mod search;
 mod vectors;
 
@@ -22,6 +23,8 @@ pub use hybrid::{
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;
+#[cfg(feature = "regions")]
+pub use regions::{RegionIn, RegionalAlignment, RegionalMatch, RegionalSearch};
 pub use search::{
     CopyCandidate, ExactMatch, ImageSearchIntent, MatchType, Occurrence, SearchResponse,
     SearchStatus,

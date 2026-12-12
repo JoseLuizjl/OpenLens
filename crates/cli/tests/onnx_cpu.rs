@@ -160,6 +160,8 @@ fn exact_vectors_survive_restart_and_respect_collection_and_model_revision() {
     ];
     let mut add = vec!["index", "add", photos.to_str().unwrap(), "--recursive"];
     add.extend(model);
+    #[cfg(feature = "regions")]
+    add.push("--regions");
     assert_eq!(success(&add)["indexed"], 3);
     let generation = success(&["index", "stats"])["generation"].clone();
     assert_eq!(success(&add)["unchanged"], 3);

@@ -71,3 +71,6 @@ the search interface.
 Optional builds support model-backed image retrieval. Use `--features onnx`
 for exact vector search or `--features ann` for collection-scoped HNSW with
 full-precision reranking. Setup and commands are in the [local model guide](docs/operations/models.md).
+
+Use `--features regions` to index local features and find crop or collage
+matches with geometric evidence. [Indexed crop search](docs/operations/regions.md)
