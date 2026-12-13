@@ -13,6 +13,7 @@ mod preview;
 mod regions;
 mod search;
 mod vectors;
+pub mod video;
 
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;

@@ -1,0 +1,270 @@
+use std::fs::{self, File};
+use std::path::Path;
+use std::time::Instant;
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::index::{advance, require_collection, schema_version};
+use crate::media::{decode, read_image_bytes};
+use crate::search::validate_occurrence_limit;
+use crate::{Error, Index, Result, SearchStatus};
+
+use super::{VIDEO_SCHEMA_VERSION, VideoTools};
+
+#[derive(Debug, Serialize)]
+pub struct VideoIngest {
+    pub video_id: String,
+    pub frame_count: u32,
+    pub changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VideoSearch {
+    pub schema_version: &'static str,
+    pub intent: &'static str,
+    pub status: SearchStatus,
+    pub collection: String,
+    pub generation: i64,
+    pub matches: Vec<VideoFrameMatch>,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VideoFrameMatch {
+    pub video_id: String,
+    pub path: String,
+    pub title: String,
+    pub pts: i64,
+    pub time_base_numerator: u32,
+    pub time_base_denominator: u32,
+    pub timestamp_seconds: f64,
+    pub verification: &'static str,
+    pub confidence: Option<f64>,
+}
+
+impl Index {
+    pub fn ingest_video(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        title: Option<&str>,
+        interval_seconds: u32,
+        tools: &VideoTools,
+    ) -> Result<VideoIngest> {
+        require_collection(&self.connection, collection)?;
+        let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
+        if !metadata.is_file() {
+            return Err(Error::InvalidInput(
+                "video ingest requires a regular file".into(),
+            ));
+        }
+        let root = fs::canonicalize(path).map_err(|error| Error::io(path, error))?;
+        let path_text = root
+            .to_str()
+            .ok_or_else(|| Error::InvalidInput("video path must be valid Unicode".into()))?;
+        let title = title.unwrap_or_else(|| {
+            root.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("")
+        });
+        if title.trim().is_empty() || title.len() > 512 {
+            return Err(Error::InvalidInput(
+                "video title must contain 1 to 512 bytes".into(),
+            ));
+        }
+        let digest = source_digest(&root)?;
+        if let Some(report) = existing(
+            &self.connection,
+            collection,
+            path_text,
+            title,
+            interval_seconds,
+            &digest,
+        )? {
+            return Ok(report);
+        }
+
+        let video = tools.sample(&root, interval_seconds)?;
+        if source_digest(&root)? != digest {
+            return Err(Error::InvalidInput("video changed during ingest".into()));
+        }
+
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_collection(&transaction, collection)?;
+        if let Some(report) = existing(
+            &transaction,
+            collection,
+            path_text,
+            title,
+            interval_seconds,
+            &digest,
+        )? {
+            transaction.commit()?;
+            return Ok(report);
+        }
+        let frame_count = video.frames.len() as u32;
+        let id: i64 = transaction.query_row(
+            "INSERT INTO indexed_videos (
+                collection, path, title, byte_hash, width, height, time_base_numerator,
+                time_base_denominator, first_pts, interval_seconds, sample_count
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (collection, path) DO UPDATE SET
+                title = excluded.title, byte_hash = excluded.byte_hash, width = excluded.width,
+                height = excluded.height, time_base_numerator = excluded.time_base_numerator,
+                time_base_denominator = excluded.time_base_denominator,
+                first_pts = excluded.first_pts, interval_seconds = excluded.interval_seconds,
+                sample_count = excluded.sample_count
+             RETURNING id",
+            params![
+                collection,
+                path_text,
+                title,
+                digest.as_bytes().as_slice(),
+                video.width,
+                video.height,
+                video.time_base_numerator,
+                video.time_base_denominator,
+                video.frames[0].pts,
+                interval_seconds,
+                frame_count,
+            ],
+            |row| row.get(0),
+        )?;
+        transaction.execute("DELETE FROM video_frames WHERE video_id = ?1", [id])?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO video_frames (video_id, pts, pixel_sha256) VALUES (?1, ?2, ?3)",
+            )?;
+            for frame in video.frames {
+                insert.execute(params![id, frame.pts, frame.pixel_sha256.as_slice()])?;
+            }
+        }
+        advance(&transaction)?;
+        transaction.commit()?;
+        Ok(VideoIngest {
+            video_id: digest.to_hex().to_string(),
+            frame_count,
+            changed: true,
+        })
+    }
+
+    pub fn search_movie(
+        &mut self,
+        image: &Path,
+        collection: &str,
+        limit: u32,
+    ) -> Result<VideoSearch> {
+        validate_occurrence_limit(limit)?;
+        let start = Instant::now();
+        let pixels = decode(&read_image_bytes(image)?)?.into_rgba8();
+        let digest: [u8; 32] = Sha256::digest(pixels.as_raw()).into();
+        let snapshot = self.connection.transaction()?;
+        if schema_version(&snapshot)? < VIDEO_SCHEMA_VERSION {
+            return Err(Error::InvalidIndex(
+                "run openlens init to enable video search in this index".into(),
+            ));
+        }
+        require_collection(&snapshot, collection)?;
+        let generation = snapshot.query_row(
+            "SELECT generation FROM index_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let matches = {
+            let mut statement = snapshot.prepare(
+                "SELECT v.byte_hash, v.path, v.title, f.pts, v.time_base_numerator,
+                        v.time_base_denominator, v.first_pts
+                 FROM video_frames f JOIN indexed_videos v ON f.video_id = v.id
+                 WHERE f.pixel_sha256 = ?1 AND v.collection = ?2 AND v.width = ?3 AND v.height = ?4
+                 ORDER BY v.title, v.path, f.pts LIMIT ?5",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    digest.as_slice(),
+                    collection,
+                    pixels.width(),
+                    pixels.height(),
+                    limit
+                ],
+                |row| {
+                    let byte_hash: [u8; 32] = row.get(0)?;
+                    let pts: i64 = row.get(3)?;
+                    let time_base_numerator: u32 = row.get(4)?;
+                    let time_base_denominator: u32 = row.get(5)?;
+                    let first_pts: i64 = row.get(6)?;
+                    let relative_pts = i128::from(pts) - i128::from(first_pts);
+                    Ok(VideoFrameMatch {
+                        video_id: blake3::Hash::from_bytes(byte_hash).to_hex().to_string(),
+                        path: row.get(1)?,
+                        title: row.get(2)?,
+                        pts,
+                        time_base_numerator,
+                        time_base_denominator,
+                        timestamp_seconds: relative_pts as f64 * f64::from(time_base_numerator)
+                            / f64::from(time_base_denominator),
+                        verification: "exact_decoded_rgba8",
+                        confidence: None,
+                    })
+                },
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        snapshot.commit()?;
+        Ok(VideoSearch {
+            schema_version: "1.0",
+            intent: "movie",
+            status: if matches.is_empty() {
+                SearchStatus::NoMatch
+            } else {
+                SearchStatus::Match
+            },
+            collection: collection.into(),
+            generation,
+            matches,
+            elapsed_ms: start.elapsed().as_secs_f64() * 1_000.0,
+        })
+    }
+}
+
+fn source_digest(path: &Path) -> Result<blake3::Hash> {
+    let file = File::open(path).map_err(|error| Error::io(path, error))?;
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(file)
+        .map_err(|error| Error::io(path, error))?;
+    Ok(hash.finalize())
+}
+
+fn existing(
+    connection: &Connection,
+    collection: &str,
+    path: &str,
+    title: &str,
+    interval: u32,
+    digest: &blake3::Hash,
+) -> Result<Option<VideoIngest>> {
+    Ok(connection
+        .query_row(
+            "SELECT sample_count FROM indexed_videos
+             WHERE collection = ?1 AND path = ?2 AND title = ?3 AND interval_seconds = ?4
+               AND byte_hash = ?5",
+            params![
+                collection,
+                path,
+                title,
+                interval,
+                digest.as_bytes().as_slice()
+            ],
+            |row| {
+                Ok(VideoIngest {
+                    video_id: digest.to_hex().to_string(),
+                    frame_count: row.get(0)?,
+                    changed: false,
+                })
+            },
+        )
+        .optional()?)
+}

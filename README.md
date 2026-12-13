@@ -74,3 +74,29 @@ full-precision reranking. Setup and commands are in the [local model guide](docs
 
 Use `--features regions` to index local features and find crop or collage
 matches with geometric evidence. [Indexed crop search](docs/operations/regions.md)
+
+## Find an indexed video frame
+
+Install FFmpeg and FFprobe in the same directory. OpenLens looks for them on
+`PATH`, and `--ffmpeg-dir` can select a specific installation. See the
+[FFmpeg downloads](https://ffmpeg.org/download.html) for packages.
+
+```sh
+openlens --index ./data --offline collection create cinema
+openlens --index ./data --offline index add "./authorized-edition.mkv" --video --collection cinema --title "Authorized Edition"
+openlens --index ./data --offline search ./screenshot.png --intent movie --collection cinema --format json
+```
+
+Video ingest supports MP4, MKV, and WebM. It samples approximately once per
+second by default. Set `--frame-interval-seconds 0` to sample every frame. Ingest
+allows up to 20,000 sampled frames and ten minutes of decoding per file.
+Search compares decoded 8-bit RGBA pixels to the indexed samples. Results
+include the stream PTS and time base, plus the time from the first displayed
+frame. A video with repeated pixels can return multiple timestamps.
+
+To run the native video integration test, set `OPENLENS_TEST_FFMPEG_DIR` to
+the directory containing FFmpeg and FFprobe.
+
+```sh
+cargo test --locked -p openlens --test video_pts -- --include-ignored
+```

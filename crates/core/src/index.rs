@@ -15,7 +15,7 @@ use crate::{Error, Result};
 
 const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = crate::video::VIDEO_SCHEMA_VERSION;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -481,6 +481,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
         transaction.execute_batch(include_str!("schema_v5.sql"))?;
         transaction.pragma_update(None, "user_version", 5)?;
     }
+    if version < crate::video::VIDEO_SCHEMA_VERSION {
+        transaction.execute_batch(include_str!("schema_video.sql"))?;
+        transaction.pragma_update(None, "user_version", crate::video::VIDEO_SCHEMA_VERSION)?;
+    }
     Ok(())
 }
 
@@ -510,7 +514,7 @@ pub(crate) fn require_collection(connection: &Connection, name: &str) -> Result<
     Ok(())
 }
 
-fn advance(transaction: &Transaction<'_>) -> Result<()> {
+pub(crate) fn advance(transaction: &Transaction<'_>) -> Result<()> {
     transaction.execute(
         "UPDATE index_state SET generation = generation + 1 WHERE singleton = 1",
         [],
@@ -535,7 +539,13 @@ mod tests {
     use crate::{MatchType, SearchStatus};
 
     #[test]
-    fn version_one_keeps_exact_results_and_accepts_perceptual_backfill() {
+    fn legacy_versions_keep_exact_results_and_accept_perceptual_backfill() {
+        for version in [1, 4, 5] {
+            verify_image_migration(version);
+        }
+    }
+
+    fn verify_image_migration(version: i64) {
         let root = tempfile::tempdir().unwrap();
         let image = root.path().join("source.png");
         image::GrayImage::from_fn(32, 32, |x, y| {
@@ -550,10 +560,21 @@ mod tests {
         connection
             .execute_batch(include_str!("schema.sql"))
             .unwrap();
+        let migrations = [
+            include_str!("schema_v2.sql"),
+            include_str!("schema_v3.sql"),
+            include_str!("schema_v4.sql"),
+            include_str!("schema_v5.sql"),
+        ];
+        for migration in &migrations[..(version - 1) as usize] {
+            connection.execute_batch(migration).unwrap();
+        }
         connection
             .pragma_update(None, "application_id", APPLICATION_ID)
             .unwrap();
-        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
         connection
             .execute("INSERT INTO assets VALUES (?1, 32, 32)", [pixels])
             .unwrap();
@@ -573,13 +594,15 @@ mod tests {
         drop(connection);
 
         let mut reader = Index::open_read_only(root.path()).unwrap();
-        assert_eq!(reader.stats().unwrap().schema_version, 1);
+        assert_eq!(reader.stats().unwrap().schema_version, version);
         let exact = reader.search_exact(&image, "default", 20).unwrap();
         assert_eq!(exact.matches[0].match_type, MatchType::ExactBytes);
-        assert_eq!(
-            reader.search_copy(&image, "default", 20).unwrap().status,
-            SearchStatus::Partial
-        );
+        if version == 1 {
+            assert_eq!(
+                reader.search_copy(&image, "default", 20).unwrap().status,
+                SearchStatus::Partial
+            );
+        }
         drop(reader);
 
         let mut writer = Index::open(root.path()).unwrap();
@@ -597,6 +620,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(count, 1);
+        let movies: i64 = writer
+            .connection
+            .query_row("SELECT count(*) FROM indexed_videos", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(movies, 0);
         writer.verify().unwrap();
     }
 }

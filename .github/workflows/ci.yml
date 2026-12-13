@@ -64,6 +64,13 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+          export OPENLENS_TEST_FFMPEG_DIR="$(dirname "$(command -v ffmpeg)")"
           python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/openlens-ort" onnxruntime==1.32.0
           runtime=$(find "$RUNNER_TEMP/openlens-ort/onnxruntime/capi" -name 'libonnxruntime.so.*' -type f -print -quit)
           test -n "$runtime"

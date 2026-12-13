@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use openlens_core::models::ModelError;
+use openlens_core::video::VideoTools;
 use openlens_core::{Index, MatchType};
 use serde::Serialize;
 
@@ -72,7 +73,7 @@ enum Command {
         #[arg(long, value_name = "DIST")]
         web_dir: Option<PathBuf>,
     },
-    /// Find exact matches, perceptual copies, image regions, or nearest vectors.
+    /// Search for images, image regions, or indexed video frames.
     Search {
         #[arg(required_unless_present = "batch")]
         image: Option<PathBuf>,
@@ -104,6 +105,7 @@ enum Intent {
     Copy,
     Partial,
     Vector,
+    Movie,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -176,6 +178,18 @@ enum IndexCommand {
         /// Index local features for partial and collage search.
         #[arg(long, conflicts_with = "manifest")]
         regions: bool,
+        /// Index sampled frames from a local video.
+        #[arg(long, conflicts_with_all = ["recursive", "model", "manifest", "regions"])]
+        video: bool,
+        /// Directory containing both FFmpeg and FFprobe.
+        #[arg(long, requires = "video", value_name = "DIRECTORY")]
+        ffmpeg_dir: Option<PathBuf>,
+        /// Display title for the indexed video.
+        #[arg(long, requires = "video")]
+        title: Option<String>,
+        /// Seconds between samples. Zero indexes every decoded frame.
+        #[arg(long, requires = "video", value_parser = clap::value_parser!(u32).range(0..=60))]
+        frame_interval_seconds: Option<u32>,
         #[command(flatten)]
         encoder: EncoderArgs,
     },
@@ -274,7 +288,13 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 Ok(_) => ("ready", None),
                 Err(error) => ("unavailable", Some(error.to_string())),
             };
-            let mut retrieval = vec!["exact_bytes", "exact_pixels", "copy_candidates"];
+            let mut retrieval = vec![
+                "exact_bytes",
+                "exact_pixels",
+                "copy_candidates",
+                "movie_screenshots",
+            ];
+            let ffmpeg_on_path = VideoTools::locate(None).is_ok();
             if cfg!(feature = "onnx") {
                 retrieval.push("exact_vectors");
             }
@@ -287,13 +307,24 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             output(
                 writer,
                 format,
-                &serde_json::json!({"index": directory, "index_state": state, "diagnostic": diagnostic, "offline_requested": cli.offline, "network": false, "image_formats": ["jpeg", "png", "webp", "gif"], "retrieval": retrieval, "onnx_cpu_build": cfg!(feature = "onnx")}),
+                &serde_json::json!({
+                    "index": directory,
+                    "index_state": state,
+                    "diagnostic": diagnostic,
+                    "offline_requested": cli.offline,
+                    "network": false,
+                    "image_formats": ["jpeg", "png", "webp", "gif"],
+                    "retrieval": retrieval,
+                    "onnx_cpu_build": cfg!(feature = "onnx"),
+                    "ffmpeg_on_path": ffmpeg_on_path,
+                }),
                 |out| {
                     writeln!(out, "Index at {} ({state})", directory.display())?;
                     if let Some(diagnostic) = &diagnostic {
                         writeln!(out, "{diagnostic}")?;
                     }
                     writeln!(out, "Local formats: JPEG, PNG, WebP, GIF")?;
+                    writeln!(out, "FFmpeg and FFprobe on PATH: {ffmpeg_on_path}")?;
                     writeln!(out, "Retrieval: {}", retrieval.join(", "))
                 },
             )?;
@@ -333,6 +364,10 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 collection,
                 recursive,
                 regions,
+                video,
+                ffmpeg_dir,
+                title,
+                frame_interval_seconds,
                 encoder,
             } => {
                 if let Some(manifest) = manifest {
@@ -361,6 +396,31 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         "regional indexing requires an OpenLens build with --features regions"
                             .into(),
                     ));
+                }
+                if video {
+                    let tools = VideoTools::locate(ffmpeg_dir.as_deref())
+                        .map_err(|error| CliError::Capability(error.to_string()))?;
+                    let report = Index::open(&directory)?.ingest_video(
+                        &path,
+                        &collection,
+                        title.as_deref(),
+                        frame_interval_seconds.unwrap_or(1),
+                        &tools,
+                    )?;
+                    output(writer, format, &report, |out| {
+                        let action = if report.changed {
+                            "Indexed"
+                        } else {
+                            "Already indexed"
+                        };
+                        writeln!(
+                            out,
+                            "{action} {} frames from {}",
+                            report.frame_count,
+                            path.display()
+                        )
+                    })?;
+                    return Ok(0);
                 }
                 let report = if encoder.model.is_some() {
                     #[cfg(feature = "onnx")]
@@ -507,7 +567,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         let result = match batch::batch_intent(item.intent.unwrap_or(intent))? {
                             Intent::Exact => index.search_exact(&path, collection, limit)?,
                             Intent::Copy => index.search_copy(&path, collection, limit)?,
-                            Intent::Vector | Intent::Partial => {
+                            Intent::Vector | Intent::Partial | Intent::Movie => {
                                 unreachable!("unsupported batch intent")
                             }
                         };
@@ -655,11 +715,29 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 ));
             }
             let mut index = Index::open_read_only(&directory)?;
+            if matches!(intent, Intent::Movie) {
+                let result = index.search_movie(&image, &collection, limit)?;
+                output(writer, format, &result, |out| {
+                    if result.matches.is_empty() {
+                        return writeln!(out, "No matching video frame in {}", result.collection);
+                    }
+                    for hit in &result.matches {
+                        writeln!(
+                            out,
+                            "{:.3}s  {} ({})",
+                            hit.timestamp_seconds, hit.title, hit.path
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                return Ok(0);
+            }
             let result = match intent {
                 Intent::Exact => index.search_exact(&image, &collection, limit)?,
                 Intent::Copy => index.search_copy(&image, &collection, limit)?,
                 Intent::Partial => unreachable!("partial search returns separately"),
                 Intent::Vector => unreachable!("vector search returns separately"),
+                Intent::Movie => unreachable!("movie search returns separately"),
             };
             output(writer, format, &result, |out| {
                 if result.matches.is_empty() {
