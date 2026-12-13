@@ -9,17 +9,24 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
+use crate::regions::{self, RegionalFeatures};
 use crate::vectors::{self, VectorWrite};
 use crate::{Error, Result};
 
 const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
     pub(crate) connection: Connection,
     pub(crate) directory: PathBuf,
+}
+
+struct AnalyzedImage<'a> {
+    fingerprints: Fingerprints,
+    vector: Option<VectorWrite<'a>>,
+    regional: Option<RegionalFeatures>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -165,7 +172,11 @@ impl Index {
         recursive: bool,
     ) -> Result<IngestReport> {
         self.ingest_images(path, collection, recursive, |path| {
-            Ok((fingerprint_file(path, FingerprintMode::Index)?, None))
+            Ok(AnalyzedImage {
+                fingerprints: fingerprint_file(path, FingerprintMode::Index)?,
+                vector: None,
+                regional: None,
+            })
         })
     }
 
@@ -177,6 +188,53 @@ impl Index {
         recursive: bool,
         encoder: &mut crate::inference::OnnxImageEncoder,
     ) -> Result<IngestReport> {
+        self.ingest_with_vectors(path, collection, recursive, encoder, |_| Ok(None))
+    }
+
+    #[cfg(feature = "regions")]
+    pub fn ingest_regions(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        recursive: bool,
+    ) -> Result<IngestReport> {
+        use crate::media::{decode, fingerprint_decoded, read_image_bytes};
+
+        self.connection.pragma_update(None, "synchronous", "FULL")?;
+        self.ingest_images(path, collection, recursive, |path| {
+            let bytes = read_image_bytes(path)?;
+            let image = decode(&bytes)?;
+            let regional = regions::extract(&image)?;
+            Ok(AnalyzedImage {
+                fingerprints: fingerprint_decoded(&bytes, &image, FingerprintMode::Index)?,
+                vector: None,
+                regional: Some(regional),
+            })
+        })
+    }
+
+    #[cfg(all(feature = "onnx", feature = "regions"))]
+    pub fn ingest_vectors_and_regions(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        recursive: bool,
+        encoder: &mut crate::inference::OnnxImageEncoder,
+    ) -> Result<IngestReport> {
+        self.ingest_with_vectors(path, collection, recursive, encoder, |image| {
+            Ok(Some(regions::extract(image)?))
+        })
+    }
+
+    #[cfg(feature = "onnx")]
+    fn ingest_with_vectors(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        recursive: bool,
+        encoder: &mut crate::inference::OnnxImageEncoder,
+        analyze_regions: impl Fn(&image::DynamicImage) -> Result<Option<RegionalFeatures>>,
+    ) -> Result<IngestReport> {
         use crate::media::{decode, fingerprint_decoded, read_image_bytes};
 
         let space = vectors::VectorSpace::from_manifest(encoder.manifest())?;
@@ -187,9 +245,12 @@ impl Index {
             let values = encoder
                 .encode_pixels(&image)
                 .map_err(|error| Error::InvalidInput(error.to_string()))?;
-            let fingerprints = fingerprint_decoded(&bytes, &image, FingerprintMode::Index)?;
-            let vector = VectorWrite::new(&space, values)?;
-            Ok((fingerprints, Some(vector)))
+            let regional = analyze_regions(&image)?;
+            Ok(AnalyzedImage {
+                fingerprints: fingerprint_decoded(&bytes, &image, FingerprintMode::Index)?,
+                vector: Some(VectorWrite::new(&space, values)?),
+                regional,
+            })
         })
     }
 
@@ -198,7 +259,7 @@ impl Index {
         path: &Path,
         collection: &str,
         recursive: bool,
-        mut analyze: impl FnMut(&Path) -> Result<(Fingerprints, Option<VectorWrite<'a>>)>,
+        mut analyze: impl FnMut(&Path) -> Result<AnalyzedImage<'a>>,
     ) -> Result<IngestReport> {
         require_collection(&self.connection, collection)?;
         let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
@@ -248,15 +309,15 @@ impl Index {
         path: &Path,
         collection: &str,
         report: &mut IngestReport,
-        analyze: &mut impl FnMut(&Path) -> Result<(Fingerprints, Option<VectorWrite<'a>>)>,
+        analyze: &mut impl FnMut(&Path) -> Result<AnalyzedImage<'a>>,
     ) -> Result<()> {
         let Some(path_string) = path.to_str() else {
             report.failure(path, "file path is not valid Unicode".into());
             return Ok(());
         };
         match analyze(path) {
-            Ok((fingerprints, vector)) => {
-                if self.store(collection, path_string, &fingerprints, vector.as_ref())? {
+            Ok(image) => {
+                if self.store(collection, path_string, &image)? {
                     report.indexed += 1;
                 } else {
                     report.unchanged += 1;
@@ -267,13 +328,8 @@ impl Index {
         Ok(())
     }
 
-    fn store(
-        &mut self,
-        collection: &str,
-        path: &str,
-        key: &Fingerprints,
-        vector: Option<&VectorWrite<'_>>,
-    ) -> Result<bool> {
+    fn store(&mut self, collection: &str, path: &str, image: &AnalyzedImage<'_>) -> Result<bool> {
+        let key = &image.fingerprints;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -311,9 +367,17 @@ impl Index {
                 ],
             )? != 0;
         }
-        if let Some(vector) = vector {
+        if let Some(vector) = &image.vector {
             features_added |=
                 vectors::publish(&transaction, &self.directory, key.pixels.as_bytes(), vector)?;
+        }
+        if let Some(regional) = &image.regional {
+            features_added |= regions::publish(
+                &transaction,
+                &self.directory,
+                key.pixels.as_bytes(),
+                regional,
+            )?;
         }
         if unchanged {
             if features_added {
@@ -373,7 +437,8 @@ impl Index {
             ));
         }
         vectors::verify(&self.connection, &self.directory)?;
-        crate::ann::verify(&self.connection, &self.directory)
+        crate::ann::verify(&self.connection, &self.directory)?;
+        regions::verify(&self.connection, &self.directory)
     }
 }
 
@@ -411,6 +476,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
     if version < 4 {
         transaction.execute_batch(include_str!("schema_v4.sql"))?;
         transaction.pragma_update(None, "user_version", 4)?;
+    }
+    if version < 5 {
+        transaction.execute_batch(include_str!("schema_v5.sql"))?;
+        transaction.pragma_update(None, "user_version", 5)?;
     }
     Ok(())
 }

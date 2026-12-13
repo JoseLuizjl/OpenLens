@@ -33,7 +33,7 @@ pub(crate) fn fingerprint_file(path: &Path, mode: FingerprintMode) -> Result<Fin
     fingerprint_encoded(&read_image_bytes(path)?, mode)
 }
 
-#[cfg(feature = "onnx")]
+#[cfg(any(feature = "onnx", feature = "regions"))]
 pub(crate) fn read_decoded_image(path: &Path) -> Result<DynamicImage> {
     decode(&read_image_bytes(path)?)
 }

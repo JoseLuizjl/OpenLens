@@ -56,6 +56,18 @@ fn streams_real_searches_and_manifest_ingest_with_collection_scope() {
         ),
     )
     .unwrap();
+    let unsupported = cli(
+        base,
+        &index,
+        &[
+            "index",
+            "add",
+            "--manifest",
+            "fixtures/assets.jsonl",
+            "--regions",
+        ],
+    );
+    assert_exit(&unsupported, 2);
     let ingest = cli(
         base,
         &index,
@@ -93,6 +105,7 @@ fn streams_real_searches_and_manifest_ingest_with_collection_scope() {
             "{\"image\":\"missing.png\"}\n",
             "{\"image\":\"source.png\",\"collection\":\"unknown\"}\n",
             "{\"image\":\"source.png\",\"intent\":\"vector\"}\n",
+            "{\"image\":\"source.png\",\"intent\":\"partial\"}\n",
             "{\"image\":\"source.png\"}"
         )
         .as_bytes(),
@@ -112,11 +125,11 @@ fn streams_real_searches_and_manifest_ingest_with_collection_scope() {
     );
     assert_exit(&search, 2);
     let rows: Vec<Value> = serde_json::from_slice(&search.stdout).unwrap();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 9);
     for (line, row) in rows.iter().enumerate() {
         assert_eq!(row["line"], line + 1);
     }
-    for line in [1, 2, 4, 5, 6] {
+    for line in [1, 2, 4, 5, 6, 7] {
         assert_eq!(rows[line]["status"], "error");
         assert!(rows[line]["error"].is_string());
     }
@@ -124,8 +137,8 @@ fn streams_real_searches_and_manifest_ingest_with_collection_scope() {
     assert_eq!(rows[0]["result"]["matches"][0]["asset_id"], id);
     assert_eq!(rows[3]["result"]["collection"], "private");
     assert_eq!(rows[3]["result"]["matches"][0]["asset_id"], id);
-    assert_eq!(rows[7]["result"]["matches"][0]["asset_id"], id);
-    assert!(String::from_utf8_lossy(&search.stderr).contains("8 rows (5 with errors)"));
+    assert_eq!(rows[8]["result"]["matches"][0]["asset_id"], id);
+    assert!(String::from_utf8_lossy(&search.stderr).contains("9 rows (6 with errors)"));
 
     fs::write(base.join("stop"), b"").unwrap();
     let cancelled = cli(
