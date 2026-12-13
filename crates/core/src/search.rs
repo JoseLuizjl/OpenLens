@@ -74,6 +74,15 @@ pub enum ImageSearchIntent {
     Copy,
 }
 
+impl ImageSearchIntent {
+    pub(crate) fn fingerprint_mode(self) -> FingerprintMode {
+        match self {
+            Self::Exact => FingerprintMode::Exact,
+            Self::Copy => FingerprintMode::CopyQuery,
+        }
+    }
+}
+
 impl Index {
     pub fn search_exact(
         &mut self,
@@ -102,11 +111,7 @@ impl Index {
     ) -> Result<SearchResponse> {
         validate_occurrence_limit(limit)?;
         let start = Instant::now();
-        let mode = match intent {
-            ImageSearchIntent::Exact => FingerprintMode::Exact,
-            ImageSearchIntent::Copy => FingerprintMode::CopyQuery,
-        };
-        let query = fingerprint_encoded(bytes, mode)?;
+        let query = fingerprint_encoded(bytes, intent.fingerprint_mode())?;
         self.search_prepared(collection, limit, &query, start)
     }
 

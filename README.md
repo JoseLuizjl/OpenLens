@@ -52,6 +52,15 @@ before the next row and exits with 130. Completed results remain available, and
 completed ingest rows can be rerun. Use `--format jsonl` to read records as they
 are produced, or `--format json` for an array.
 
+Combine evidence from two to eight local query images with repeated `--with`.
+The default union includes assets retrieved by any query. Intersection requires
+evidence from every query, within the per-query candidate limit. Evidence records
+the one-based position of each query in the command.
+
+```sh
+openlens --index ./data --offline search ./front.png --with ./side.png --intent copy --combine intersection --format json
+```
+
 Export exact duplicate families from a collection with
 `openlens --index ./data --format jsonl duplicates --collection photos > duplicates.jsonl`.
 Each row records a path, its byte digest, the shared pixel-based asset ID, and

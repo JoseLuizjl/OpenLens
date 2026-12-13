@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use openlens_core::models::ModelError;
 use openlens_core::video::VideoTools;
+use openlens_core::{ImageSearchIntent, QueryCombination};
 use openlens_core::{Index, MatchType};
 use serde::Serialize;
 
@@ -83,6 +84,12 @@ enum Command {
     Search {
         #[arg(required_unless_present = "batch")]
         image: Option<PathBuf>,
+        /// Include another query image. Repeat up to seven times.
+        #[arg(long = "with", value_name = "IMAGE", conflicts_with_all = ["batch", "backend", "model"])]
+        additional_images: Vec<PathBuf>,
+        /// Combine results from any query or require evidence from every query.
+        #[arg(long = "combine", value_enum, requires = "additional_images")]
+        combination: Option<Combination>,
         /// Run searches from a local JSONL manifest.
         #[arg(long, conflicts_with_all = ["image", "backend", "model"])]
         batch: Option<PathBuf>,
@@ -112,6 +119,12 @@ enum Intent {
     Partial,
     Vector,
     Movie,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Combination {
+    Union,
+    Intersection,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -580,6 +593,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         }
         Command::Search {
             image,
+            additional_images,
+            combination,
             batch,
             cancel_file,
             collection,
@@ -613,6 +628,48 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 );
             }
             let image = image.expect("clap requires an image when no batch is supplied");
+            if !additional_images.is_empty() {
+                let intent = match intent {
+                    Intent::Exact => ImageSearchIntent::Exact,
+                    Intent::Copy => ImageSearchIntent::Copy,
+                    _ => {
+                        return Err(CliError::Configuration(
+                            "multi-image search supports the exact and copy intents".into(),
+                        ));
+                    }
+                };
+                let combination = match combination.unwrap_or(Combination::Union) {
+                    Combination::Union => QueryCombination::Union,
+                    Combination::Intersection => QueryCombination::Intersection,
+                };
+                let mut paths = vec![image];
+                paths.extend(additional_images);
+                let result = Index::open_read_only(&directory)?.search_multiple_images(
+                    &paths,
+                    &collection,
+                    limit,
+                    intent,
+                    combination,
+                )?;
+                output(writer, format, &result, |out| {
+                    if result.groups.is_empty() {
+                        return writeln!(out, "No grouped matches in {}", result.collection);
+                    }
+                    for group in &result.groups {
+                        writeln!(
+                            out,
+                            "{}  {}/{} queries, {} exact, {}",
+                            group.asset_id,
+                            group.evidence.len(),
+                            result.query_count,
+                            group.exact_queries,
+                            group.verification
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                return Ok(0);
+            }
             if matches!(intent, Intent::Partial) {
                 if backend.is_some() || encoder.model.is_some() {
                     return Err(CliError::Configuration(
