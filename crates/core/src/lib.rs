@@ -19,6 +19,8 @@ mod regions;
 mod search;
 mod vectors;
 pub mod video;
+#[cfg(feature = "onnx")]
+mod visual;
 
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;
@@ -43,6 +45,8 @@ pub use search::{
     SearchStatus,
 };
 pub use vectors::{VectorBackend, VectorCandidate, VectorSearch, VectorSearchTiming};
+#[cfg(feature = "onnx")]
+pub use visual::{VisualCandidateClass, VisualIntent, VisualSearch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

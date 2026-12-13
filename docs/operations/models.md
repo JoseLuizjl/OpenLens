@@ -178,3 +178,20 @@ publication fail with a retryable generation mismatch.
 If `index verify` identifies a corrupt `.ann` file, move it out of `ann-v1`
 and rebuild the affected collection and model revision from the original
 vectors. The rebuild publishes a new valid reference. Run `index verify` again.
+
+## Instance and semantic image search
+
+Install a compatible image encoder with `representation.purpose` set to
+`instance` or `semantic`. Index your collection with that model and revision.
+
+```sh
+openlens --offline --index ./data index add ./photos --recursive --model vision --revision v1 --runtime ./onnxruntime.dll
+openlens --offline --index ./data search ./query.png --intent similar --model vision --revision v1 --runtime ./onnxruntime.dll --format json
+```
+
+Use `--intent instance` with an instance encoder to rank same-object candidates
+or `--intent similar` with a semantic encoder to rank related images. Results
+include the match class, metric direction, model revision, collection, and corpus
+generation. Candidates carry raw scores and null confidence. The exact backend
+is the default. Use `--backend ann` after building an ANN graph for that model
+and collection.
