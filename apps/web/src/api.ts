@@ -1,6 +1,8 @@
 import type { components, paths } from "./api.generated";
 
 export type Intent = components["schemas"]["Intent"];
+export type IngestJob = components["schemas"]["IngestJob"];
+export type JobAction = "cancel" | "resume";
 export type SearchResult = components["schemas"]["SearchResult"];
 export type MultiSearchResult = components["schemas"]["MultiSearchResult"];
 export type QueryCombination = components["schemas"]["QueryCombination"];
@@ -69,6 +71,15 @@ export function searchImages(
   images.forEach((image) => body.append("image", image));
   const query = new URLSearchParams({ intent, collection, limit: String(limit), combine: combination });
   return request<MultiSearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
+
+export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {
+  return request<IngestJob[]>("/v1/jobs", { signal });
+}
+
+export async function changeIngestJob(id: number, action: JobAction, signal: AbortSignal): Promise<void> {
+  const path = `/v1/jobs/${encodeURIComponent(String(id))}/${action}`;
+  await request<unknown>(path, { method: "POST", signal });
 }
 
 export function assetPreviewUrl(assetId: string, collection: string): string {
