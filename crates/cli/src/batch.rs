@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -27,13 +27,101 @@ pub(crate) struct IngestItem {
 }
 
 #[derive(Serialize)]
-struct Record<T> {
+pub(crate) struct Record<T> {
     line: u64,
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+impl<T> Record<T> {
+    pub(crate) fn from_result(line: u64, result: Result<(T, bool), String>) -> Self {
+        match result {
+            Ok((result, partial)) => Self {
+                line,
+                status: if partial { "partial" } else { "ok" },
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => Self {
+                line,
+                status: "error",
+                result: None,
+                error: Some(error),
+            },
+        }
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.status != "ok"
+    }
+}
+
+pub(crate) fn read_row<I: DeserializeOwned>(
+    reader: &mut impl BufRead,
+    buffer: &mut Vec<u8>,
+) -> io::Result<Option<Result<I, String>>> {
+    buffer.clear();
+    let bytes = reader
+        .by_ref()
+        .take(MAX_LINE_BYTES + 1)
+        .read_until(b'\n', buffer)?;
+    if bytes == 0 {
+        return Ok(None);
+    }
+    if bytes as u64 > MAX_LINE_BYTES {
+        if buffer.last() != Some(&b'\n') {
+            reader.skip_until(b'\n')?;
+        }
+        return Ok(Some(Err(format!(
+            "manifest row exceeds {MAX_LINE_BYTES} bytes"
+        ))));
+    }
+    Ok(Some(
+        serde_json::from_slice(buffer).map_err(|error| format!("invalid manifest row: {error}")),
+    ))
+}
+
+pub(crate) fn cancellation_requested(cancel_file: Option<&Path>) -> Result<bool, CliError> {
+    let Some(marker) = cancel_file else {
+        return Ok(false);
+    };
+    marker.try_exists().map_err(|error| {
+        CliError::Configuration(format!(
+            "cannot check cancellation file {}: {error}",
+            marker.display()
+        ))
+    })
+}
+
+pub(crate) fn write_record<T: Serialize>(
+    writer: &mut impl Write,
+    format: Format,
+    record: &Record<T>,
+    preceding: bool,
+) -> Result<(), CliError> {
+    match format {
+        Format::Human => {
+            write!(writer, "Line {}: {}", record.line, record.status)?;
+            if let Some(error) = &record.error {
+                write!(writer, " ({error})")?;
+            }
+        }
+        Format::Json => {
+            if preceding {
+                writeln!(writer, ",")?;
+            }
+            serde_json::to_writer(&mut *writer, record)?;
+            writer.flush()?;
+            return Ok(());
+        }
+        Format::Jsonl => serde_json::to_writer(&mut *writer, record)?,
+    }
+    writeln!(writer)?;
+    writer.flush()?;
+    Ok(())
 }
 
 pub(crate) fn run<I: DeserializeOwned, O: Serialize>(
@@ -52,80 +140,23 @@ pub(crate) fn run<I: DeserializeOwned, O: Serialize>(
     let mut buffer = Vec::new();
     let mut line = 0;
     let mut failed = 0;
-    let mut cancelled = false;
     if matches!(format, Format::Json) {
         writeln!(writer, "[")?;
     }
 
-    loop {
-        if let Some(marker) = cancel_file {
-            cancelled = marker.try_exists().map_err(|error| {
-                CliError::Configuration(format!(
-                    "cannot check cancellation file {}: {error}",
-                    marker.display()
-                ))
-            })?;
-            if cancelled {
-                break;
-            }
+    let cancelled = loop {
+        if cancellation_requested(cancel_file)? {
+            break true;
         }
-        buffer.clear();
-        let bytes = reader
-            .by_ref()
-            .take(MAX_LINE_BYTES + 1)
-            .read_until(b'\n', &mut buffer)
-            .map_err(input_error)?;
-        if bytes == 0 {
-            break;
-        }
-        let oversized = bytes as u64 > MAX_LINE_BYTES;
-        if oversized && buffer.last() != Some(&b'\n') {
-            reader.skip_until(b'\n').map_err(input_error)?;
-        }
-
+        let Some(row) = read_row::<I>(&mut reader, &mut buffer).map_err(input_error)? else {
+            break false;
+        };
         line += 1;
-        let result = if oversized {
-            Err(format!("manifest row exceeds {MAX_LINE_BYTES} bytes"))
-        } else {
-            serde_json::from_slice(&buffer)
-                .map_err(|error| format!("invalid manifest row: {error}"))
-                .and_then(|row| process(row, base).map_err(|error| error.to_string()))
-        };
-        let record = match result {
-            Ok((result, partial)) => Record {
-                line,
-                status: if partial { "partial" } else { "ok" },
-                result: Some(result),
-                error: None,
-            },
-            Err(error) => Record {
-                line,
-                status: "error",
-                result: None,
-                error: Some(error),
-            },
-        };
-        failed += u64::from(record.status != "ok");
-        match format {
-            Format::Human => {
-                write!(writer, "Line {line}: {}", record.status)?;
-                if let Some(error) = &record.error {
-                    write!(writer, " ({error})")?;
-                }
-            }
-            Format::Json => {
-                if line > 1 {
-                    writeln!(writer, ",")?;
-                }
-                serde_json::to_writer(&mut *writer, &record)?;
-                writer.flush()?;
-                continue;
-            }
-            Format::Jsonl => serde_json::to_writer(&mut *writer, &record)?,
-        }
-        writeln!(writer)?;
-        writer.flush()?;
-    }
+        let result = row.and_then(|item| process(item, base).map_err(|error| error.to_string()));
+        let record = Record::from_result(line, result);
+        failed += u64::from(record.failed());
+        write_record(writer, format, &record, line > 1)?;
+    };
 
     if matches!(format, Format::Json) {
         writeln!(writer, "\n]")?;
