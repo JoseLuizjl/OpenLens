@@ -216,7 +216,16 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     const unrelatedChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Replace image" }).click();
     await (await unrelatedChooser).setFiles({ name: "unrelated.png", mimeType: "image/png", buffer: unrelated });
+    const unrelatedResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/v1/search"
+        && url.searchParams.get("intent") === "partial"
+        && url.searchParams.get("collection") === "default";
+    });
     await page.getByRole("button", { name: "Search images" }).click();
+    const rejected = await unrelatedResponse;
+    expect(rejected.ok()).toBe(true);
+    expect((await rejected.json()).regional).toMatchObject({ status: "no_verified_match", matches: [] });
     await expect(page.getByText("No verified regions in default.")).toBeVisible();
   } finally {
     lines.close();
