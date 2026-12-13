@@ -305,6 +305,42 @@ fn exact_vectors_survive_restart_and_respect_collection_and_model_revision() {
         );
         assert_eq!(success(&["index", "verify"])["integrity"], "ok");
     }
+    let backup = sandbox.path().join("backup");
+    let restored = sandbox.path().join("restored");
+    let exported = success(&["index", "export", backup.to_str().unwrap()]);
+    assert!(exported["files"].as_u64().unwrap() > 1);
+    let restored_json = |args: &[&str]| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&restored)
+            .args(["--offline", "--format", "json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert_eq!(
+        restored_json(&["index", "import", backup.to_str().unwrap()]),
+        exported
+    );
+    assert_eq!(restored_json(&["index", "verify"])["integrity"], "ok");
+    fs::write(&manifest, MANIFEST).unwrap();
+    restored_json(&install);
+    assert_eq!(
+        restored_json(&search)["candidates"],
+        success(&search)["candidates"]
+    );
+    #[cfg(feature = "ann")]
+    assert_eq!(
+        restored_json(&approximate)["candidates"],
+        success(&approximate)["candidates"]
+    );
+
     for record in fs::read_dir(index.join("vectors-v1")).unwrap() {
         let path = record.unwrap().path();
         let mut bytes = fs::read(&path).unwrap();

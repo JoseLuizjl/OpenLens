@@ -1,6 +1,7 @@
 #![cfg(feature = "regions")]
 
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 use image::{GrayImage, Luma, imageops};
@@ -37,17 +38,18 @@ fn indexed_crops_survive_restart_and_respect_scope_and_replacement() {
         .save(&query)
         .unwrap();
 
-    let invoke = |args: &[&str]| {
+    let invoke_at = |directory: &Path, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_openlens"))
             .arg("--index")
-            .arg(&index)
+            .arg(directory)
             .args(["--offline", "--format", "json"])
             .args(args)
             .output()
             .unwrap()
     };
-    let success = |args: &[&str]| -> Value {
-        let output = invoke(args);
+    let invoke = |args: &[&str]| invoke_at(&index, args);
+    let success_at = |directory: &Path, args: &[&str]| -> Value {
+        let output = invoke_at(directory, args);
         assert!(
             output.status.success(),
             "{args:?}: {}",
@@ -55,6 +57,7 @@ fn indexed_crops_survive_restart_and_respect_scope_and_replacement() {
         );
         serde_json::from_slice(&output.stdout).unwrap()
     };
+    let success = |args: &[&str]| success_at(&index, args);
     success(&["init"]);
     success(&["collection", "create", "private"]);
     let query = query.to_str().unwrap();
@@ -82,6 +85,18 @@ fn indexed_crops_survive_restart_and_respect_scope_and_replacement() {
 
     let result = success(&default_query);
     assert_eq!(result["status"], "matches");
+    let backup = sandbox.path().join("backup");
+    let restored = sandbox.path().join("restored");
+    let exported = success(&["index", "export", backup.to_str().unwrap()]);
+    assert_eq!(exported["generation"], result["generation"]);
+    assert!(backup.join("regions-v1").is_dir());
+    let restored_backup = success_at(&restored, &["index", "import", backup.to_str().unwrap()]);
+    assert_eq!(restored_backup, exported);
+    success_at(&restored, &["index", "verify"]);
+    assert_eq!(
+        success_at(&restored, &default_query)["matches"],
+        result["matches"]
+    );
     let matches = result["matches"].as_array().unwrap();
     assert_eq!(matches.len(), 1);
     let found = &matches[0];

@@ -100,3 +100,19 @@ the directory containing FFmpeg and FFprobe.
 ```sh
 cargo test --locked -p openlens --test video_pts -- --include-ignored
 ```
+
+## Back up and restore an index
+
+Choose new export and restore directories with an existing parent.
+
+```sh
+openlens --index ./data --offline index export ./backup
+openlens --index ./restored --offline index import ./backup
+openlens --index ./restored --offline index verify
+```
+
+An export contains a consistent SQLite snapshot and its referenced feature
+files. The manifest records the index generation, file sizes, and BLAKE3 digests.
+Restore checks the manifest and index integrity before publishing the database.
+Keep original media and local model artifacts available separately for previews
+and model-assisted retrieval from the restored index.
