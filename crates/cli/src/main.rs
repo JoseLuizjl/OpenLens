@@ -1,5 +1,6 @@
 mod batch;
 mod config;
+mod duplicates;
 mod models;
 
 use std::io::{self, Write};
@@ -57,6 +58,11 @@ enum Command {
     Index {
         #[command(subcommand)]
         command: IndexCommand,
+    },
+    /// Report exact duplicate families in a collection.
+    Duplicates {
+        #[arg(long, default_value = "default")]
+        collection: String,
     },
     /// Manage local model artifacts.
     Models {
@@ -548,6 +554,10 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 })?;
             }
         },
+        Command::Duplicates { collection } => {
+            let mut index = Index::open_read_only(&directory)?;
+            duplicates::run(&mut index, &collection, writer, format)?;
+        }
         Command::Models { command } => {
             models::run(command, &directory, cli.offline, writer, format)?
         }

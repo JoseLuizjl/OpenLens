@@ -1,5 +1,6 @@
 mod ann;
 mod backup;
+mod duplicates;
 #[cfg(feature = "onnx")]
 mod hybrid;
 mod index;
@@ -19,6 +20,7 @@ pub mod video;
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;
 pub use backup::BackupReport;
+pub use duplicates::DuplicateOccurrence;
 #[cfg(feature = "onnx")]
 pub use hybrid::{
     CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
