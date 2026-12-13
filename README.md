@@ -168,6 +168,12 @@ collections are preserved. Reconciliation checks that indexed paths still name
 regular files and skips directory links. Run `index add` again to update the
 records for files whose contents have changed.
 
+## Optimize the index
+
+Run `openlens --offline --index ./data index optimize` to let SQLite update query
+planner statistics where needed. The operation preserves the search generation
+and supports JSON output with `--format json`.
+
 ## Back up and restore an index
 
 Choose new export and restore directories with an existing parent.
