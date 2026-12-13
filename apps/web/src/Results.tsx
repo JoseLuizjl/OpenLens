@@ -1,6 +1,31 @@
-import type { CopyCandidate, ExactMatch, SearchResult } from "./api";
+import { useEffect, useState } from "react";
+import { assetPreviewUrl, type CopyCandidate, type ExactMatch, type SearchResult } from "./api";
 
-export function Results({ result, busy }: { result: SearchResult | undefined; busy: boolean }) {
+interface ResultsProps {
+  result: SearchResult | undefined;
+  busy: boolean;
+  queryPreview: string | undefined;
+}
+
+export function Results({ result, busy, queryPreview }: ResultsProps) {
+  const [selection, setSelection] = useState<{ result: SearchResult; assetId: string }>();
+
+  function comparison(assetId: string) {
+    if (!result || !queryPreview) return null;
+    const expanded = selection?.result === result && selection.assetId === assetId;
+    return (
+      <>
+        <button type="button" className="compare-button" aria-expanded={expanded}
+          onClick={() => setSelection(expanded ? undefined : { result, assetId })}>
+          {expanded ? "Close comparison" : "Compare with query"}
+        </button>
+        {expanded && (
+          <ImageComparison queryPreview={queryPreview} indexedPreview={assetPreviewUrl(assetId, result.collection)} />
+        )}
+      </>
+    );
+  }
+
   return (
     <section className="results" aria-labelledby="results-heading" aria-busy={busy}>
       <div className="results-header">
@@ -23,16 +48,66 @@ export function Results({ result, busy }: { result: SearchResult | undefined; bu
           )}
           {result.matches.length > 0 && (
             <ul className="result-list" aria-label="Exact matches">
-              {result.matches.map((match) => <li key={match.asset_id}><ExactHit match={match} /></li>)}
+              {result.matches.map((match) => (
+                <li key={match.asset_id}><ExactHit match={match} />{comparison(match.asset_id)}</li>
+              ))}
             </ul>
           )}
           {result.related.length > 0 && (
             <ul className="result-list" aria-label="Copy candidates">
-              {result.related.map((candidate) => <li key={candidate.asset_id}><CopyHit hit={candidate} /></li>)}
+              {result.related.map((candidate) => (
+                <li key={candidate.asset_id}><CopyHit hit={candidate} />{comparison(candidate.asset_id)}</li>
+              ))}
             </ul>
           )}
         </>
       )}
+    </section>
+  );
+}
+
+function ImageComparison({ queryPreview, indexedPreview }: { queryPreview: string; indexedPreview: string }) {
+  const [source, setSource] = useState<{ state: "loading" | "unavailable" } | { state: "ready"; url: string }>({
+    state: "loading",
+  });
+
+  useEffect(() => {
+    const request = new AbortController();
+    let objectUrl: string | undefined;
+    // An image element may reuse decoded pixels even after a no-store response.
+    fetch(indexedPreview, { cache: "no-store", signal: request.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("The indexed preview could not be loaded.");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (request.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSource({ state: "ready", url: objectUrl });
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setSource({ state: "unavailable" });
+      });
+    return () => {
+      request.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [indexedPreview]);
+
+  return (
+    <section className="image-comparison" aria-label="Image comparison">
+      <figure>
+        <figcaption>Query</figcaption>
+        <img src={queryPreview} alt="Image used for this search" />
+      </figure>
+      <figure>
+        <figcaption>Indexed image</figcaption>
+        {source.state === "ready" ? (
+          <img src={source.url} alt="Indexed image preview" onError={() => setSource({ state: "unavailable" })} />
+        ) : (
+          <p role="status">{source.state === "loading" ? "Loading indexed preview…" : "The indexed preview is unavailable."}</p>
+        )}
+      </figure>
     </section>
   );
 }

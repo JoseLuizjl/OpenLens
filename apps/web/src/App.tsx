@@ -275,7 +275,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
             </div>
           </form>
         </section>
-        <Results result={resultMatchesQuery ? result : undefined} busy={busy} />
+        <Results result={resultMatchesQuery ? result : undefined} busy={busy} queryPreview={preview} />
       </div>
     </>
   );

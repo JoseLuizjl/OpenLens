@@ -17,7 +17,7 @@ const absent = Buffer.from(
 );
 
 test("searches the CLI index from the browser and reports an absent image", async ({ page }, testInfo) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
     throw new Error("Set OPENLENS_WEB_CLI to an OpenLens executable built with the daemon feature.");
@@ -71,7 +71,17 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     expect((await (await result).json()).matches[0].asset_id).toBe(expected);
     await expect(page.getByRole("heading", { name: "source.png" })).toBeVisible();
     await expect(page.getByText("Same file bytes", { exact: false })).toBeVisible();
+    const previewResponse = page.waitForResponse((response) => response.url().includes("/preview?"));
+    await page.getByRole("button", { name: "Compare with query" }).press("Enter");
+    const comparison = page.getByRole("region", { name: "Image comparison" });
+    expect((await previewResponse).status()).toBe(200);
+    const indexedPreview = comparison.getByRole("img", { name: "Indexed image preview" });
+    const comparedQuery = comparison.getByRole("img", { name: "Image used for this search" });
+    await expect(indexedPreview).toHaveJSProperty("naturalWidth", 32);
+    await expect(comparedQuery).toHaveJSProperty("naturalWidth", 32);
     await page.screenshot({ path: testInfo.outputPath("desktop.png"), fullPage: true });
+    await page.getByRole("button", { name: "Close comparison" }).click();
+    await expect(comparison).toBeHidden();
 
     await page.getByRole("button", { name: "Crop image" }).click();
     await page.getByLabel("Width (%)").fill("50");
@@ -79,7 +89,21 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     await expect(page.getByText("Crop applied")).toBeVisible();
     await page.getByRole("button", { name: "Search images" }).click();
     await expect(page.getByText("No matches in default.")).toBeVisible();
-    await page.getByRole("button", { name: "Restore original" }).click();
+    const cropPath = testInfo.outputPath("private-crop.png");
+    const croppedImage = page.getByRole("img", { name: "Query image preview" });
+    await expect(croppedImage).toHaveJSProperty("naturalWidth", 16);
+    const cropData = await croppedImage.evaluate((image) => {
+      const cropped = image as HTMLImageElement;
+      const canvas = document.createElement("canvas");
+      canvas.width = cropped.naturalWidth;
+      canvas.height = cropped.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("A canvas context is required for the test fixture.");
+      context.drawImage(cropped, 0, 0);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    await writeFile(cropPath, Buffer.from(cropData, "base64"));
+    cli(["index", "add", cropPath, "--collection", "private"]);
 
     await page.getByRole("button", { name: "Collections", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Collections" })).toBeVisible();
@@ -87,6 +111,15 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     await privateCollection.getByRole("button", { name: "Search collection" }).click();
     const collection = page.getByRole("combobox", { name: "Collection", exact: true });
     await expect(collection).toHaveValue("private");
+    await page.getByRole("button", { name: "Search images" }).click();
+    await expect(page.getByRole("heading", { name: "private-crop.png" })).toBeVisible();
+    const privatePreview = page.waitForResponse((response) => response.url().includes("/preview?collection=private"));
+    await page.getByRole("button", { name: "Compare with query" }).click();
+    expect((await privatePreview).status()).toBe(200);
+    await expect(comparedQuery).toHaveJSProperty("naturalWidth", 16);
+    await expect(indexedPreview).toHaveJSProperty("naturalWidth", 16);
+    await page.getByRole("button", { name: "Restore original" }).click();
+    await expect(comparison).toBeHidden();
     await page.getByRole("button", { name: "Search images" }).click();
     await expect(page.getByText("No matches in private.")).toBeVisible();
     await collection.selectOption("default");
@@ -117,6 +150,13 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     await page.getByLabel("Exact match").check();
     await page.getByRole("button", { name: "Search images" }).click();
     await expect(page.getByRole("heading", { name: "source.png" })).toBeVisible();
+    await writeFile(original, absent);
+    const unavailablePreview = page.waitForResponse((response) => response.url().includes("/preview?"));
+    await page.getByRole("button", { name: "Compare with query" }).click();
+    expect((await unavailablePreview).status()).toBe(410);
+    await expect(comparison.getByText("The indexed preview is unavailable.")).toBeVisible();
+    await expect(comparedQuery).toHaveJSProperty("naturalWidth", 32);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {
     lines.close();
     daemon.kill();
