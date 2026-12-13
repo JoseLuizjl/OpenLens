@@ -14,7 +14,7 @@ use crate::{Error, Result};
 
 pub(crate) const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = crate::video::VIDEO_SCHEMA_VERSION;
+const SCHEMA_VERSION: i64 = 7;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -474,6 +474,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
         transaction.execute_batch(include_str!("schema_video.sql"))?;
         transaction.pragma_update(None, "user_version", crate::video::VIDEO_SCHEMA_VERSION)?;
     }
+    if version < 7 {
+        transaction.execute_batch(include_str!("schema_v7.sql"))?;
+        transaction.pragma_update(None, "user_version", 7)?;
+    }
     Ok(())
 }
 
@@ -529,7 +533,7 @@ mod tests {
 
     #[test]
     fn legacy_versions_keep_exact_results_and_accept_perceptual_backfill() {
-        for version in [1, 4, 5] {
+        for version in [1, 4, 5, 6] {
             verify_image_migration(version);
         }
     }
@@ -554,6 +558,7 @@ mod tests {
             include_str!("schema_v3.sql"),
             include_str!("schema_v4.sql"),
             include_str!("schema_v5.sql"),
+            include_str!("schema_video.sql"),
         ];
         for migration in &migrations[..(version - 1) as usize] {
             connection.execute_batch(migration).unwrap();
