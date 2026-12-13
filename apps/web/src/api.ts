@@ -2,6 +2,8 @@ import type { components, paths } from "./api.generated";
 
 export type Intent = components["schemas"]["Intent"];
 export type SearchResult = components["schemas"]["SearchResult"];
+export type MultiSearchResult = components["schemas"]["MultiSearchResult"];
+export type QueryCombination = components["schemas"]["QueryCombination"];
 export type ExactMatch = components["schemas"]["ExactMatch"];
 export type CopyCandidate = components["schemas"]["CopyCandidate"];
 export type RegionalMatch = components["schemas"]["RegionalMatch"];
@@ -53,6 +55,20 @@ export function searchImage(
   body.set("image", image);
   const query = new URLSearchParams({ intent, collection, limit: String(limit) });
   return request<SearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
+
+export function searchImages(
+  images: File[],
+  intent: Exclude<Intent, "partial">,
+  collection: string,
+  limit: number,
+  combination: QueryCombination,
+  signal: AbortSignal,
+): Promise<MultiSearchResult> {
+  const body = new FormData();
+  images.forEach((image) => body.append("image", image));
+  const query = new URLSearchParams({ intent, collection, limit: String(limit), combine: combination });
+  return request<MultiSearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
 }
 
 export function assetPreviewUrl(assetId: string, collection: string): string {

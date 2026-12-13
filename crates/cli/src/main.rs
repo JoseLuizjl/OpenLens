@@ -86,7 +86,7 @@ enum Command {
         #[arg(long, value_name = "DIST")]
         web_dir: Option<PathBuf>,
     },
-    /// Search for images, image regions, or indexed video frames.
+    /// Search for images, image regions, video frames, or clip segments.
     Search {
         #[arg(required_unless_present = "batch")]
         image: Option<PathBuf>,
@@ -112,6 +112,9 @@ enum Command {
         /// Select the backend for model-assisted retrieval.
         #[arg(long, value_enum)]
         backend: Option<VectorSearchBackend>,
+        /// Directory containing FFmpeg and FFprobe for clip search.
+        #[arg(long, conflicts_with_all = ["batch", "additional_images", "model", "backend"])]
+        ffmpeg_dir: Option<PathBuf>,
         #[command(flatten)]
         encoder: EncoderArgs,
     },
@@ -129,6 +132,8 @@ enum Intent {
     /// Rank related images using an installed semantic encoder.
     Similar,
     Movie,
+    /// Match an ordered sequence of decoded frames from a local clip.
+    Video,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -694,8 +699,14 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             intent,
             limit,
             backend,
+            ffmpeg_dir,
             encoder,
         } => {
+            if ffmpeg_dir.is_some() && !matches!(intent, Intent::Video) {
+                return Err(CliError::Configuration(
+                    "use --ffmpeg-dir with --intent video".into(),
+                ));
+            }
             if let Some(batch) = batch {
                 batch::batch_intent(intent)?;
                 let mut index = Index::open_read_only(&directory)?;
@@ -715,7 +726,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                             | Intent::Instance
                             | Intent::Similar
                             | Intent::Partial
-                            | Intent::Movie => {
+                            | Intent::Movie
+                            | Intent::Video => {
                                 unreachable!("unsupported batch intent")
                             }
                         };
@@ -912,6 +924,34 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 ));
             }
             let mut index = Index::open_read_only(&directory)?;
+            if matches!(intent, Intent::Video) {
+                let tools = VideoTools::locate(ffmpeg_dir.as_deref())?;
+                let result = index.search_video_clip(&image, &collection, limit, &tools)?;
+                output(writer, format, &result, |out| {
+                    if result.matches.is_empty() {
+                        let message = if result.status == openlens_core::SearchStatus::Partial {
+                            "Limited aligned frame evidence"
+                        } else {
+                            "No matching video segment"
+                        };
+                        return writeln!(out, "{message} in {}", result.collection);
+                    }
+                    for hit in &result.matches {
+                        writeln!(
+                            out,
+                            "{}  {:.3} to {:.3}s  {} aligned frames  {}",
+                            hit.title,
+                            hit.timestamp_start_seconds,
+                            hit.timestamp_end_seconds,
+                            hit.matched_frames,
+                            hit.path
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                return Ok(0);
+            }
+
             if matches!(intent, Intent::Movie) {
                 let result = index.search_movie(&image, &collection, limit)?;
                 output(writer, format, &result, |out| {
@@ -936,7 +976,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 Intent::Vector | Intent::Instance | Intent::Similar => {
                     unreachable!("vector search returns separately")
                 }
-                Intent::Movie => unreachable!("movie search returns separately"),
+                Intent::Movie | Intent::Video => unreachable!("video search returns separately"),
             };
             output(writer, format, &result, |out| {
                 if result.matches.is_empty() {

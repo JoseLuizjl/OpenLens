@@ -110,9 +110,17 @@ fn request(
 }
 
 fn upload(image: &[u8]) -> Vec<u8> {
-    let mut body = b"--openlens-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"query.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
-    body.extend_from_slice(image);
-    body.extend_from_slice(b"\r\n--openlens-boundary--\r\n");
+    upload_images(&[image])
+}
+
+fn upload_images(images: &[&[u8]]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for image in images {
+        body.extend_from_slice(b"--openlens-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"query.png\"\r\nContent-Type: image/png\r\n\r\n");
+        body.extend_from_slice(image);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--openlens-boundary--\r\n");
     body
 }
 
@@ -255,6 +263,107 @@ fn partial_search_returns_scoped_alignment_from_uploaded_bytes() {
     assert_eq!(private["regional"]["status"], "regional_index_missing");
     assert_eq!(private["regional"]["matches"], serde_json::json!([]));
     assert_eq!(post("/v1/search?intent=partial&limit=101", &query).0, 400);
+}
+
+#[test]
+fn combines_uploaded_images_with_scoped_and_redacted_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let sources = temp.path().join("source-directory-marker");
+    std::fs::create_dir(&sources).unwrap();
+    let front = sources.join("front.png");
+    let side = sources.join("side.png");
+    RgbImage::from_fn(40, 32, |x, y| Rgb([x as u8, y as u8, (x * y) as u8]))
+        .save(&front)
+        .unwrap();
+    RgbImage::from_pixel(32, 40, Rgb([220, 110, 11]))
+        .save(&side)
+        .unwrap();
+    let front_path = front.to_str().unwrap();
+    let side_path = side.to_str().unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    cli_json(&index, &["index", "add", front_path]);
+    cli_json(
+        &index,
+        &["index", "add", side_path, "--collection", "private"],
+    );
+    let expected = cli_json(&index, &["search", front_path, "--with", side_path]);
+
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let headers = format!(
+        "Origin: http://{host}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: multipart/form-data; boundary=openlens-boundary\r\n"
+    );
+    let post = |path: &str, parts: &[&[u8]]| {
+        let (status, body) = request(
+            address,
+            &host,
+            "POST",
+            path,
+            &headers,
+            &upload_images(parts),
+        );
+        (status, json(&body))
+    };
+    let front = std::fs::read(front).unwrap();
+    let side = std::fs::read(side).unwrap();
+    let inputs = [front.as_slice(), side.as_slice()];
+
+    let (status, union) = post("/v1/search?combine=union", &inputs);
+    assert_eq!(status, 200, "{union}");
+    assert_eq!(union["generation"], expected["generation"]);
+    assert_eq!(union["query_count"], 2);
+    assert_eq!(union["combination"], "union");
+    let groups = union["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["asset_id"], expected["groups"][0]["asset_id"]);
+    assert_eq!(groups[0]["evidence"][0]["query"], 1);
+    let occurrence = &groups[0]["evidence"][0]["result"]["occurrences"][0];
+    assert_eq!(occurrence["display_name"], "front.png");
+    assert!(occurrence.get("path").is_none());
+    assert!(!union.to_string().contains("source-directory-marker"));
+
+    let (status, result) = post("/v1/search?collection=private&combine=union", &inputs);
+    assert_eq!(status, 200);
+    assert_eq!(result["groups"][0]["evidence"][0]["query"], 2);
+    assert_eq!(
+        result["groups"][0]["evidence"][0]["result"]["occurrences"][0]["display_name"],
+        "side.png"
+    );
+
+    let (status, result) = post("/v1/search?combine=intersection", &inputs);
+    assert_eq!(status, 200);
+    assert_eq!(result["status"], "no_match");
+    assert!(result["groups"].as_array().unwrap().is_empty());
+    let (status, result) = post("/v1/search?combine=intersection", &[&front, &front]);
+    assert_eq!(status, 200);
+    assert_eq!(result["groups"][0]["exact_queries"], 2);
+    assert_eq!(result["groups"][0]["evidence"][1]["query"], 2);
+
+    for (route, parts, code) in [
+        ("/v1/search", inputs.as_slice(), "invalid_upload"),
+        ("/v1/search?combine=union", &inputs[..1], "invalid_upload"),
+        (
+            "/v1/search?intent=partial&combine=union",
+            &inputs[..],
+            "invalid_options",
+        ),
+        ("/v1/search?combine=invalid", &inputs[..], "invalid_options"),
+        (
+            "/v1/search?combine=union",
+            &[front.as_slice(); 9],
+            "invalid_upload",
+        ),
+    ] {
+        let (status, result) = post(route, parts);
+        assert_eq!(status, 400, "{route}: {result}");
+        assert_eq!(result["error"]["code"], code);
+    }
+    let large = vec![0; 16 * 1024 * 1024 + 1];
+    let (status, result) = post("/v1/search?combine=union", &[&large, &large]);
+    assert_eq!(status, 413);
+    assert_eq!(result["error"]["code"], "upload_too_large");
 }
 
 #[test]
