@@ -1,0 +1,159 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use image::{Rgb, RgbImage};
+use serde_json::Value;
+
+fn invoke(index: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_openlens"))
+        .arg("--index")
+        .arg(index)
+        .args(["--offline", "--format", "json"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn cli(index: &Path, args: &[&str]) -> Value {
+    let output = invoke(index, args);
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn previews_and_removes_missing_paths_within_one_collection_and_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let root = temp.path().join("photos");
+    let neighbor = temp.path().join("photos-old");
+    let missing_dir = root.join("nested");
+    fs::create_dir_all(&missing_dir).unwrap();
+    fs::create_dir(&neighbor).unwrap();
+    let original = root.join("source.png");
+    let deleted = missing_dir.join("deleted.png");
+    let outside = neighbor.join("sibling.png");
+    let file = RgbImage::from_fn(40, 32, |x, y| Rgb([x as u8, y as u8, (x * y) as u8]));
+    file.save(&original).unwrap();
+    fs::copy(&original, &deleted).unwrap();
+    fs::copy(&original, &outside).unwrap();
+    let bytes = fs::read(&original).unwrap();
+    let root_path = root.to_str().unwrap();
+    let original_path = original.to_str().unwrap();
+
+    cli(&index, &["init"]);
+    cli(&index, &["collection", "create", "private"]);
+    cli(&index, &["index", "add", root_path, "--recursive"]);
+    cli(&index, &["index", "add", outside.to_str().unwrap()]);
+    cli(
+        &index,
+        &["index", "add", original_path, "--collection", "private"],
+    );
+    let before = cli(&index, &["index", "stats"]);
+    assert_eq!(before["assets"], 1);
+    assert_eq!(before["occurrences"], 4);
+
+    let denied = invoke(&index, &["index", "remove", original_path]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--yes"));
+    fs::remove_file(&deleted).unwrap();
+    fs::remove_dir(&missing_dir).unwrap();
+    fs::remove_file(&outside).unwrap();
+
+    let preview = cli(&index, &["index", "reconcile", root_path]);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["removed"]["images"], 0);
+    let missing = preview["missing"].as_array().unwrap();
+    assert_eq!(missing.len(), 1);
+    assert!(Path::new(missing[0].as_str().unwrap()).ends_with("nested/deleted.png"));
+    assert_eq!(cli(&index, &["index", "stats"]), before);
+    let absent_root = invoke(
+        &index,
+        &["index", "reconcile", missing_dir.to_str().unwrap(), "--yes"],
+    );
+    assert!(!absent_root.status.success());
+    assert_eq!(cli(&index, &["index", "stats"]), before);
+
+    let applied = cli(&index, &["index", "reconcile", root_path, "--yes"]);
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["removed"]["images"], 1);
+    assert_eq!(applied["missing"], preview["missing"]);
+    let after = cli(&index, &["index", "stats"]);
+    assert_eq!(
+        after["generation"],
+        before["generation"].as_i64().unwrap() + 1
+    );
+    assert_eq!(after["occurrences"], 3);
+    let empty = cli(&index, &["index", "reconcile", root_path, "--yes"]);
+    assert!(empty["missing"].as_array().unwrap().is_empty());
+    assert_eq!(cli(&index, &["index", "stats"]), after);
+
+    let removed = cli(&index, &["index", "remove", original_path, "--yes"]);
+    assert_eq!(removed["images"], 1);
+    assert_eq!(removed["videos"], 0);
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    let sibling = cli(
+        &index,
+        &["index", "reconcile", neighbor.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(sibling["removed"]["images"], 1);
+    let search = cli(&index, &["search", original_path]);
+    assert_eq!(search["status"], "no_match");
+    let private = cli(
+        &index,
+        &["search", original_path, "--collection", "private"],
+    );
+    assert_eq!(private["status"], "match");
+    assert_eq!(cli(&index, &["index", "stats"])["assets"], 1);
+    cli(
+        &index,
+        &[
+            "index",
+            "remove",
+            original_path,
+            "--collection",
+            "private",
+            "--yes",
+        ],
+    );
+    assert_eq!(cli(&index, &["index", "stats"])["assets"], 0);
+    assert_eq!(cli(&index, &["index", "stats"])["encodings"], 0);
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    cli(&index, &["index", "verify"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn reconciliation_does_not_follow_replacement_directory_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let root = temp.path().join("photos");
+    let indexed_dir = root.join("nested");
+    let moved_dir = temp.path().join("moved");
+    fs::create_dir_all(&indexed_dir).unwrap();
+    let photo = indexed_dir.join("source.png");
+    RgbImage::from_pixel(32, 32, Rgb([80, 32, 11]))
+        .save(&photo)
+        .unwrap();
+    let bytes = fs::read(&photo).unwrap();
+    cli(&index, &["init"]);
+    cli(
+        &index,
+        &["index", "add", root.to_str().unwrap(), "--recursive"],
+    );
+
+    fs::rename(&indexed_dir, &moved_dir).unwrap();
+    std::os::unix::fs::symlink(&moved_dir, &indexed_dir).unwrap();
+    assert!(photo.is_file());
+    let result = cli(
+        &index,
+        &["index", "reconcile", root.to_str().unwrap(), "--yes"],
+    );
+    assert_eq!(result["removed"]["images"], 1);
+    assert_eq!(fs::read(moved_dir.join("source.png")).unwrap(), bytes);
+    assert_eq!(cli(&index, &["index", "stats"])["occurrences"], 0);
+}
