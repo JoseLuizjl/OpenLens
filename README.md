@@ -61,6 +61,13 @@ the one-based position of each query in the command.
 openlens --index ./data --offline search ./front.png --with ./side.png --intent copy --combine intersection --format json
 ```
 
+Export exact duplicate families from a collection with
+`openlens --index ./data --format jsonl duplicates --collection photos > duplicates.jsonl`.
+Each row records a path, its byte digest, the shared pixel-based asset ID, and
+when the index first observed a member of the family. The report includes
+lossless re-encodings and reads one index generation without editing the files
+or the index.
+
 `--intent copy` returns perceptual candidates in `related` with Hamming distances
 and an `unverified` label. Lower distances indicate closer fingerprints. Re-run
 `index add` on previously indexed paths to populate copy fingerprints when
