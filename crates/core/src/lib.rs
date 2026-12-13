@@ -7,6 +7,7 @@ mod index;
 pub mod inference;
 mod media;
 pub mod models;
+mod multi_search;
 mod perceptual;
 #[cfg(feature = "onnx")]
 mod pillow_resize;
@@ -24,6 +25,7 @@ pub use hybrid::{
     CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
 };
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
+pub use multi_search::{AssetGroup, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;
 #[cfg(feature = "regions")]
