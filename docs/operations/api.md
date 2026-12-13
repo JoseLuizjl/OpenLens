@@ -20,6 +20,18 @@ curl http://127.0.0.1:8080/v1/collections
 curl -F 'image=@query.png' 'http://127.0.0.1:8080/v1/search?intent=copy&collection=default&limit=10'
 ```
 
+For crop and collage queries, build with `--features daemon,regions` and index the
+collection with `openlens index add --regions`. Check that `/v1/capabilities`
+advertises `partial`, then submit the crop to the same search endpoint.
+
+```sh
+curl -F 'image=@crop.png' 'http://127.0.0.1:8080/v1/search?intent=partial&collection=default'
+```
+
+The response reports a verified polygon for each regional match. The
+`region_in` field identifies the image whose original pixel coordinates the
+polygon uses.
+
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
 generation, match classes, and distances as the offline CLI. Each occurrence

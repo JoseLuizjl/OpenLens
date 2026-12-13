@@ -12,7 +12,7 @@ ann = ["openlens-core/ann", "onnx"]
 daemon = ["dep:openlens-daemon"]
 model-download = ["openlens-core/model-download"]
 onnx = ["openlens-core/onnx"]
-regions = ["openlens-core/regions"]
+regions = ["openlens-core/regions", "openlens-daemon?/regions"]
 
 [dependencies]
 clap.workspace = true

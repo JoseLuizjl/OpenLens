@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { assetPreviewUrl, type CopyCandidate, type ExactMatch, type SearchResult } from "./api";
+import {
+  assetPreviewUrl,
+  type CopyCandidate,
+  type ExactMatch,
+  type RegionalAlignment,
+  type RegionalMatch,
+  type SearchResult,
+} from "./api";
 
 interface ResultsProps {
   result: SearchResult | undefined;
@@ -9,8 +16,9 @@ interface ResultsProps {
 
 export function Results({ result, busy, queryPreview }: ResultsProps) {
   const [selection, setSelection] = useState<{ result: SearchResult; assetId: string }>();
+  const regionalMatches = result?.regional?.matches ?? [];
 
-  function comparison(assetId: string) {
+  function comparison(assetId: string, alignment?: RegionalAlignment) {
     if (!result || !queryPreview) return null;
     const expanded = selection?.result === result && selection.assetId === assetId;
     return (
@@ -20,7 +28,11 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
           {expanded ? "Close comparison" : "Compare with query"}
         </button>
         {expanded && (
-          <ImageComparison queryPreview={queryPreview} indexedPreview={assetPreviewUrl(assetId, result.collection)} />
+          <ImageComparison
+            queryPreview={queryPreview}
+            indexedPreview={assetPreviewUrl(assetId, result.collection)}
+            alignment={alignment}
+          />
         )}
       </>
     );
@@ -36,11 +48,7 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
       {!busy && !result && <p className="result-status">Search results will appear here.</p>}
       {result && (
         <>
-          <p className="result-status" role="status">
-            {result.matches.length === 0 && result.related.length === 0
-              ? result.status === "partial" ? "Search completed with limited evidence." : "No matches in " + result.collection + "."
-              : result.matches.length + " exact · " + result.related.length + " copy candidates"}
-          </p>
+          <p className="result-status" role="status">{resultSummary(result)}</p>
           {result.degraded_capabilities.length > 0 && (
             <ul className="notes">
               {result.degraded_capabilities.map((reason) => <li key={reason}>{reason}</li>)}
@@ -60,13 +68,49 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
               ))}
             </ul>
           )}
+          {regionalMatches.length > 0 && (
+            <ul className="result-list" aria-label="Verified regions">
+              {regionalMatches.map((match) => (
+                <li key={match.asset_id}><RegionalHit hit={match} />{comparison(match.asset_id, match.alignment)}</li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </section>
   );
 }
 
-function ImageComparison({ queryPreview, indexedPreview }: { queryPreview: string; indexedPreview: string }) {
+function resultSummary(result: SearchResult) {
+  if (result.regional) {
+    switch (result.regional.status) {
+      case "matches": {
+        const count = result.regional.matches.length;
+        return count + (count === 1 ? " verified region" : " verified regions");
+      }
+      case "regional_index_missing":
+        return "Index regional features in " + result.collection + " to search for matching regions.";
+      case "insufficient_detail":
+        return "Choose an image with more detail for regional search.";
+      case "no_verified_match":
+        return "No verified regions in " + result.collection + ".";
+    }
+  }
+  if (result.matches.length > 0 || result.related.length > 0) {
+    return result.matches.length + " exact · " + result.related.length + " copy candidates";
+  }
+  return result.status === "partial"
+    ? "Search completed with limited evidence."
+    : "No matches in " + result.collection + ".";
+}
+
+interface ImageComparisonProps {
+  queryPreview: string;
+  indexedPreview: string;
+  alignment?: RegionalAlignment;
+}
+
+function ImageComparison({ queryPreview, indexedPreview, alignment }: ImageComparisonProps) {
   const [source, setSource] = useState<{ state: "loading" | "unavailable" } | { state: "ready"; url: string }>({
     state: "loading",
   });
@@ -94,21 +138,46 @@ function ImageComparison({ queryPreview, indexedPreview }: { queryPreview: strin
     };
   }, [indexedPreview]);
 
+  const queryRegion = alignment?.region_in === "query" ? alignment : undefined;
+  const indexedRegion = alignment?.region_in === "candidate" ? alignment : undefined;
   return (
     <section className="image-comparison" aria-label="Image comparison">
       <figure>
-        <figcaption>Query</figcaption>
-        <img src={queryPreview} alt="Image used for this search" />
+        <figcaption>{queryRegion ? "Query · verified region" : "Query"}</figcaption>
+        <div className="comparison-preview">
+          <img src={queryPreview} alt="Image used for this search" />
+          {queryRegion && <RegionOverlay alignment={queryRegion} />}
+        </div>
       </figure>
       <figure>
-        <figcaption>Indexed image</figcaption>
+        <figcaption>{indexedRegion && source.state === "ready" ? "Indexed image · verified region" : "Indexed image"}</figcaption>
         {source.state === "ready" ? (
-          <img src={source.url} alt="Indexed image preview" onError={() => setSource({ state: "unavailable" })} />
+          <div className="comparison-preview">
+            <img src={source.url} alt="Indexed image preview" onError={() => setSource({ state: "unavailable" })} />
+            {indexedRegion && <RegionOverlay alignment={indexedRegion} />}
+          </div>
         ) : (
           <p role="status">{source.state === "loading" ? "Loading indexed preview…" : "The indexed preview is unavailable."}</p>
         )}
       </figure>
     </section>
+  );
+}
+
+function RegionOverlay({ alignment }: { alignment: RegionalAlignment }) {
+  const frameRatio = 4 / 3;
+  const imageRatio = alignment.image_width / alignment.image_height;
+  const points = alignment.polygon.map(([x, y]) =>
+    `${100 * x / alignment.image_width}% ${100 * y / alignment.image_height}%`
+  );
+  return (
+    <div className="comparison-overlay" aria-hidden="true">
+      <div className="comparison-region" style={{
+        width: `${Math.min(100, 100 * imageRatio / frameRatio)}%`,
+        height: `${Math.min(100, 100 * frameRatio / imageRatio)}%`,
+        clipPath: `polygon(${points.join(", ")})`,
+      }} />
+    </div>
   );
 }
 
@@ -144,6 +213,16 @@ function CopyHit({ hit }: { hit: CopyCandidate }) {
         <div><dt>pHash</dt><dd>{hit.scores.phash_hamming} / 64</dd></div>
         <div><dt>dHash</dt><dd>{hit.scores.dhash_hamming} / 64</dd></div>
       </dl>
+    </article>
+  );
+}
+
+function RegionalHit({ hit }: { hit: RegionalMatch }) {
+  return (
+    <article>
+      <h3>{hit.display_name ?? "Indexed image"}</h3>
+      <p>Verified region in the {hit.alignment.region_in === "query" ? "query" : "indexed image"}</p>
+      <p>{hit.alignment.inliers} aligned keypoints · {hit.alignment.reprojection_rmse_px.toFixed(2)} px reprojection error</p>
     </article>
   );
 }

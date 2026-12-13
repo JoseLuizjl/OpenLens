@@ -44,7 +44,7 @@ jobs:
           OPENLENS_WEB_CLI: ${{ github.workspace }}/target/debug/openlens.exe
           OPENLENS_BROWSER_CHANNEL: msedge
         run: |
-          cargo build --locked -p openlens --features daemon
+          cargo build --locked -p openlens --features daemon,regions
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Location apps/web
           npm.cmd ci --ignore-scripts --no-audit --no-fund

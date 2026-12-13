@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
+use image::DynamicImage;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use super::geometry::{RegionalAlignment, align, extract};
 use super::{MIN_INLIERS, RegionalFeatures, buckets, storage};
 use crate::index::{require_collection, schema_version};
-use crate::media::read_decoded_image;
+use crate::media::{decode, read_decoded_image};
 use crate::{Error, Index, Result};
 
 const SHORTLIST_LIMIT: usize = 32;
@@ -47,13 +48,31 @@ impl Index {
         collection: &str,
         limit: u32,
     ) -> Result<RegionalSearch> {
+        self.search_regions_from(collection, limit, || read_decoded_image(path))
+    }
+
+    pub fn search_regions_bytes(
+        &mut self,
+        bytes: &[u8],
+        collection: &str,
+        limit: u32,
+    ) -> Result<RegionalSearch> {
+        self.search_regions_from(collection, limit, || decode(bytes))
+    }
+
+    fn search_regions_from(
+        &mut self,
+        collection: &str,
+        limit: u32,
+        read_query: impl FnOnce() -> Result<DynamicImage>,
+    ) -> Result<RegionalSearch> {
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidInput(
                 "regional result limit must be between 1 and 100".into(),
             ));
         }
         let started = Instant::now();
-        let query = extract(&read_decoded_image(path)?)?;
+        let query = extract(&read_query()?)?;
         let snapshot = self.connection.transaction()?;
         require_collection(&snapshot, collection)?;
         let generation = snapshot.query_row(
