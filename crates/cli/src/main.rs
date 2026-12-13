@@ -221,6 +221,24 @@ enum IndexCommand {
         #[command(flatten)]
         encoder: EncoderArgs,
     },
+    /// Remove one indexed path while preserving the source file.
+    Remove {
+        path: PathBuf,
+        #[arg(long, default_value = "default")]
+        collection: String,
+        /// Confirm removal from the index.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Scan indexed paths under a local directory for missing files.
+    Reconcile {
+        directory: PathBuf,
+        #[arg(long, default_value = "default")]
+        collection: String,
+        /// Apply the scan's removals. Omit to preview them.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Publish an ANN graph for one collection and installed model revision.
     BuildAnn {
         #[arg(long, default_value = "default")]
@@ -541,6 +559,55 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         "ANN indexing requires an OpenLens build with --features ann".into(),
                     ));
                 }
+            }
+            IndexCommand::Remove {
+                path,
+                collection,
+                yes,
+            } => {
+                if !yes {
+                    return Err(CliError::Configuration(
+                        "pass --yes to remove the path from the selected collection".into(),
+                    ));
+                }
+                let removed = Index::open(&directory)?.remove_local_path(&path, &collection)?;
+                output(writer, format, &removed, |out| {
+                    writeln!(
+                        out,
+                        "Removed {} image and {} video occurrences",
+                        removed.images, removed.videos
+                    )
+                })?;
+            }
+            IndexCommand::Reconcile {
+                directory: root,
+                collection,
+                yes,
+            } => {
+                let mut index = if yes {
+                    Index::open(&directory)?
+                } else {
+                    Index::open_read_only(&directory)?
+                };
+                let report = index.reconcile_local(&root, &collection, yes)?;
+                output(writer, format, &report, |out| {
+                    for path in &report.missing {
+                        writeln!(out, "Missing {}", path.display())?;
+                    }
+                    if report.applied {
+                        writeln!(
+                            out,
+                            "Removed {} image and {} video occurrences",
+                            report.removed.images, report.removed.videos
+                        )
+                    } else {
+                        writeln!(
+                            out,
+                            "{} missing paths. Use --yes to apply.",
+                            report.missing.len()
+                        )
+                    }
+                })?;
             }
             IndexCommand::Stats => {
                 let stats = Index::open_read_only(&directory)?.stats()?;

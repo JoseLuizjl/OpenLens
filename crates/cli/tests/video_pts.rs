@@ -149,6 +149,23 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     );
     cli(&restored, &["index", "verify"]);
     assert_eq!(cli(&restored, &search)["matches"], result["matches"]);
+    let original_video_bytes = std::fs::read(&video).unwrap();
+    let removed = cli(
+        &restored,
+        &[
+            "index",
+            "remove",
+            video.to_str().unwrap(),
+            "--collection",
+            "cinema",
+            "--yes",
+        ],
+    );
+    assert_eq!(removed["videos"], 1);
+    assert_eq!(removed["images"], 0);
+    assert_eq!(cli(&restored, &search)["status"], "no_match");
+    assert_eq!(std::fs::read(&video).unwrap(), original_video_bytes);
+    cli(&restored, &["index", "verify"]);
 
     let outside = cli(&index, &search[..4]);
     assert_eq!(outside["status"], "no_match");

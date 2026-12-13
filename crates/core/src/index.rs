@@ -2,13 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
+use crate::reconciliation::discard_unreferenced_encoding;
 use crate::regions::{self, RegionalFeatures};
 use crate::vectors::{self, VectorWrite};
 use crate::{Error, Result};
@@ -392,17 +391,7 @@ impl Index {
             params![collection, path, byte_hash],
         )?;
         if let Some(previous) = previous {
-            let old_asset: Option<Vec<u8>> = transaction.query_row(
-                "DELETE FROM encodings WHERE byte_hash = ?1 AND NOT EXISTS (SELECT 1 FROM occurrences WHERE byte_hash = ?1) RETURNING pixel_hash",
-                [previous],
-                |row| row.get(0),
-            ).optional()?;
-            if let Some(old_asset) = old_asset {
-                transaction.execute(
-                    "DELETE FROM assets WHERE pixel_hash = ?1 AND NOT EXISTS (SELECT 1 FROM encodings WHERE pixel_hash = ?1)",
-                    [old_asset],
-                )?;
-            }
+            discard_unreferenced_encoding(&transaction, &previous)?;
         }
         advance(&transaction)?;
         transaction.commit()?;
