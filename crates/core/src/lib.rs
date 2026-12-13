@@ -6,6 +6,7 @@ mod hybrid;
 mod index;
 #[cfg(feature = "onnx")]
 pub mod inference;
+mod ingest_rules;
 mod jobs;
 pub mod manifest;
 mod media;

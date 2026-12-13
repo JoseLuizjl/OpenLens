@@ -274,13 +274,21 @@ impl Index {
             return Ok(report);
         }
 
+        let rules = crate::ingest_rules::IngestRules::load(&root)?;
         let max_depth = if recursive { usize::MAX } else { 1 };
         let entries = WalkDir::new(&root)
             .follow_root_links(false)
             .follow_links(false)
             .min_depth(1)
             .max_depth(max_depth)
-            .sort_by_file_name();
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|entry| {
+                entry
+                    .path()
+                    .strip_prefix(&root)
+                    .is_ok_and(|relative| !rules.excludes(relative, entry.file_type().is_dir()))
+            });
         for entry in entries {
             match entry {
                 Ok(entry) if entry.file_type().is_file() && has_image_extension(entry.path()) => {
