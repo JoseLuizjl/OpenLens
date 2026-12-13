@@ -38,3 +38,14 @@ checks the HTTP host, browser origin, and fetch metadata against that
 listener. Browser calls use the same origin as the server. HTTP responses
 avoid caches, and the API exposes display names in place of filesystem paths.
 Network acquisition is disabled for this API.
+
+## Indexed image previews
+
+Request `GET /v1/assets/{id}/preview?collection=default` with an asset ID
+returned by search. A successful response is a PNG with up to 512 pixels per
+side. The daemon checks up to eight local occurrences in the requested
+collection and displays a source only when its bytes still match the index.
+The response omits original file metadata and uses `Cache-Control: no-store`.
+An asset absent from the collection returns HTTP 404. If the named collection
+contains the asset and the checked sources are missing or changed, the request
+returns HTTP 410.
