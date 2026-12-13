@@ -134,6 +134,24 @@ the directory containing FFmpeg and FFprobe.
 cargo test --locked -p openlens --test video_pts -- --include-ignored
 ```
 
+### Find a matching clip segment
+
+Index all decoded frames for files you plan to search with short clips, then
+submit an MP4, MKV, or WebM clip using `--intent video`.
+
+```sh
+openlens --index ./data --offline index add ./authorized-film.mkv --video --frame-interval-seconds 0 --collection cinema
+openlens --index ./data --offline search ./excerpt.mkv --intent video --collection cinema --format json
+```
+
+Clip search accepts files up to 1 GiB and considers up to 512 evenly spaced query
+frames. It requires at least three distinct decoded frames with increasing
+timestamps and a consistent time offset. Results give the timestamps of the
+first and last observed matches in the indexed video, their original PTS values,
+and the number of aligned frames. The baseline supports trimming and lossless
+re-encoding that preserves decoded pixels.
+
+
 ## Reconcile local collections
 
 After moving or deleting local files, preview the affected indexed paths under

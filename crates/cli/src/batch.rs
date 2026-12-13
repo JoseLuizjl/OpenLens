@@ -181,7 +181,7 @@ pub(crate) fn resolve_path(base: &Path, path: &Path) -> openlens_core::Result<Pa
 pub(crate) fn batch_intent(intent: Intent) -> openlens_core::Result<Intent> {
     match intent {
         Intent::Exact | Intent::Copy => Ok(intent),
-        Intent::Vector | Intent::Partial | Intent::Movie => Err(
+        Intent::Vector | Intent::Partial | Intent::Movie | Intent::Video => Err(
             openlens_core::Error::InvalidInput("batch intent must be exact or copy".into()),
         ),
     }

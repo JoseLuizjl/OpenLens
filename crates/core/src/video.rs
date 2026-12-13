@@ -1,3 +1,4 @@
+mod clip;
 mod index;
 mod manifest;
 mod process;
@@ -15,6 +16,7 @@ use crate::{Error, Result};
 use manifest::{MAX_SAMPLE_FRAMES, SampledVideo, check_dimensions, positive_pair};
 
 pub(crate) const VIDEO_SCHEMA_VERSION: i64 = 6;
+pub use clip::{ClipMatch, ClipSearch};
 pub use index::{VideoFrameMatch, VideoIngest, VideoSearch};
 
 const MAX_INTERVAL_SECONDS: u32 = 60;
@@ -175,7 +177,7 @@ fn format_for(path: &Path) -> Result<&'static str> {
         Some("mp4") => Ok("mov"),
         Some("mkv" | "webm") => Ok("matroska"),
         _ => Err(Error::InvalidInput(
-            "video ingest supports MP4, MKV, and WebM files".into(),
+            "video input supports MP4, MKV, and WebM files".into(),
         )),
     }
 }
