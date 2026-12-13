@@ -206,6 +206,10 @@ enum IndexCommand {
     Stats,
     /// Check database integrity and references.
     Verify,
+    /// Export a verified snapshot to a new backup directory.
+    Export { destination: PathBuf },
+    /// Restore a verified backup into the directory selected by --index.
+    Import { source: PathBuf },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -520,6 +524,28 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     &serde_json::json!({"integrity": "ok"}),
                     |out| writeln!(out, "Index integrity check passed"),
                 )?;
+            }
+            IndexCommand::Export { destination } => {
+                let report = Index::open_read_only(&directory)?.export_backup(&destination)?;
+                output(writer, format, &report, |out| {
+                    writeln!(
+                        out,
+                        "Exported generation {} to {}",
+                        report.generation,
+                        destination.display()
+                    )
+                })?;
+            }
+            IndexCommand::Import { source } => {
+                let report = Index::restore_backup(&source, &directory)?;
+                output(writer, format, &report, |out| {
+                    writeln!(
+                        out,
+                        "Restored generation {} to {}",
+                        report.generation,
+                        directory.display()
+                    )
+                })?;
             }
         },
         Command::Models { command } => {

@@ -22,7 +22,7 @@ purevision-core = { version = "=1.0.1", default-features = false }
 purevision-features = { version = "=1.0.1", default-features = false }
 reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
 robotstxt = "=0.3.0"
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"

@@ -136,6 +136,17 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     assert_eq!(hit["timestamp_seconds"], 1.1);
     assert_eq!(hit["verification"], "exact_decoded_rgba8");
     assert!(hit["confidence"].is_null());
+    let backup = index.with_file_name("video-backup");
+    let restored = index.with_file_name("restored-video-index");
+    let exported = cli(&index, &["index", "export", backup.to_str().unwrap()]);
+    assert_eq!(exported["schema_version"], 6);
+    assert_eq!(
+        cli(&restored, &["index", "import", backup.to_str().unwrap()]),
+        exported
+    );
+    cli(&restored, &["index", "verify"]);
+    assert_eq!(cli(&restored, &search)["matches"], result["matches"]);
+
     let outside = cli(&index, &search[..4]);
     assert_eq!(outside["status"], "no_match");
 

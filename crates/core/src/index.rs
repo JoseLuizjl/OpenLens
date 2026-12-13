@@ -13,7 +13,7 @@ use crate::regions::{self, RegionalFeatures};
 use crate::vectors::{self, VectorWrite};
 use crate::{Error, Result};
 
-const DATABASE_NAME: &str = "openlens.sqlite3";
+pub(crate) const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
 const SCHEMA_VERSION: i64 = crate::video::VIDEO_SCHEMA_VERSION;
 const MAX_FAILURE_DETAILS: usize = 50;
