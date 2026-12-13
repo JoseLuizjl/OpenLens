@@ -157,3 +157,61 @@ fn reconciliation_does_not_follow_replacement_directory_links() {
     assert_eq!(fs::read(moved_dir.join("source.png")).unwrap(), bytes);
     assert_eq!(cli(&index, &["index", "stats"])["occurrences"], 0);
 }
+
+#[test]
+fn directory_ingest_respects_root_ignore_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let root = temp.path().join("photos");
+    let nested = root.join("nested");
+    let cache = root.join("cache");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+    let ignored = nested.join("generated-contact.png");
+    let pruned = cache.join("hidden.png");
+    let keep = nested.join("keep.png");
+    let new = root.join("new.png");
+    let rules = root.join(".openlensignore");
+    for (number, path) in [&ignored, &pruned, &keep].into_iter().enumerate() {
+        RgbImage::from_pixel(32, 32, Rgb([number as u8, 100, 180]))
+            .save(path)
+            .unwrap();
+    }
+    fs::write(
+        &rules,
+        "# Generated output\r\n\r\ncache/\r\n**/generated-*.png\r\n",
+    )
+    .unwrap();
+    cli(&index, &["init"]);
+
+    let scan = ["index", "add", root.to_str().unwrap(), "--recursive"];
+    let report = cli(&index, &scan);
+    assert_eq!(report["indexed"], 1);
+    assert_eq!(
+        cli(&index, &["search", keep.to_str().unwrap()])["status"],
+        "match"
+    );
+    for path in [&ignored, &pruned] {
+        assert_eq!(
+            cli(&index, &["search", path.to_str().unwrap()])["status"],
+            "no_match"
+        );
+        assert!(path.is_file());
+    }
+    let manual = cli(&index, &["index", "add", ignored.to_str().unwrap()]);
+    assert_eq!(manual["indexed"], 1);
+
+    RgbImage::from_pixel(32, 32, Rgb([92, 95, 132]))
+        .save(&new)
+        .unwrap();
+    fs::write(&rules, "# Invalid pattern\n[\n").unwrap();
+    let before = cli(&index, &["index", "stats"]);
+    let rejected = invoke(&index, &scan);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains(".openlensignore:2"));
+    assert_eq!(cli(&index, &["index", "stats"]), before);
+    assert_eq!(
+        cli(&index, &["search", new.to_str().unwrap()])["status"],
+        "no_match"
+    );
+}
