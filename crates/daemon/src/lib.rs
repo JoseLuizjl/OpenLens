@@ -215,6 +215,7 @@ struct Capabilities {
     schema_version: &'static str,
     intents: &'static [&'static str],
     max_upload_bytes: usize,
+    max_query_images: usize,
     network_acquisition: bool,
 }
 
@@ -223,6 +224,7 @@ async fn capabilities() -> Json<Capabilities> {
         schema_version: "1.0",
         intents: search::INTENTS,
         max_upload_bytes: MAX_UPLOAD_BYTES,
+        max_query_images: openlens_core::MAX_QUERY_IMAGES,
         network_acquisition: false,
     })
 }

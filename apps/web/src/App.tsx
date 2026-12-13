@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { readIndex, searchImage } from "./api";
-import type { IndexDetails, Intent, SearchResult } from "./api";
+import { readIndex, searchImage, searchImages } from "./api";
+import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchResult } from "./api";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
 
@@ -100,19 +100,24 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
   collection: string;
   chooseCollection: (collection: string) => void;
 }) {
-  const [file, setFile] = useState<File>();
+  const [files, setFiles] = useState<File[]>([]);
+  const [combination, setCombination] = useState<QueryCombination>("union");
   const [crop, setCrop] = useState<File>();
   const [editingCrop, setEditingCrop] = useState(false);
   const [preview, setPreview] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [intent, setIntent] = useState<Intent>("exact");
   const [limit, setLimit] = useState(20);
-  const [result, setResult] = useState<SearchResult>();
+  const [result, setResult] = useState<SearchResult | MultiSearchResult>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const addPicker = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
   const maxSize = index?.capabilities.max_upload_bytes ?? DEFAULT_UPLOAD_LIMIT;
+  const maxImages = index?.capabilities.max_query_images ?? 1;
+  const file = files[0];
+  const multiple = files.length > 1;
   const queryFile = crop ?? file;
   const resultMatchesQuery = result !== undefined && result.collection === collection && result.intent === intent;
 
@@ -128,21 +133,30 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
     setError(undefined);
   }, [cancel]);
 
-  const accept = useCallback((next: File | undefined) => {
-    if (!next) return;
-    if (next.size === 0 || next.size > maxSize) {
-      setError("Choose a non-empty image up to " + Math.floor(maxSize / 1048576) + " MiB.");
-      return;
-    }
-    if (next.type && !FILE_TYPES.split(",").includes(next.type)) {
-      setError("Choose a JPEG, PNG, WebP or GIF image.");
-      return;
-    }
+  const updateFiles = useCallback((next: File[]) => {
     clearResult();
-    setFile(next);
+    setFiles(next);
     setCrop(undefined);
     setEditingCrop(false);
-  }, [clearResult, maxSize]);
+    if (next.length > 1 && intent === "partial") setIntent("exact");
+  }, [clearResult, intent]);
+
+  const accept = useCallback((next: File[]) => {
+    if (next.length === 0) return;
+    if (next.length > maxImages) {
+      setError(`Choose up to ${maxImages} query images.`);
+      return;
+    }
+    if (next.some((image) => image.size === 0) || next.reduce((bytes, image) => bytes + image.size, 0) > maxSize) {
+      setError(`Choose non-empty images totaling at most ${Math.floor(maxSize / 1048576)} MiB.`);
+      return;
+    }
+    if (next.some((image) => image.type && !FILE_TYPES.split(",").includes(image.type))) {
+      setError("Choose JPEG, PNG, WebP or GIF images.");
+      return;
+    }
+    updateFiles(next);
+  }, [maxImages, maxSize, updateFiles]);
 
   useEffect(() => {
     if (!queryFile) return;
@@ -157,7 +171,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
       const image = Array.from(event.clipboardData?.files ?? []).find((entry) => entry.type.startsWith("image/"));
       if (image) {
         event.preventDefault();
-        accept(image);
+        accept([image]);
       }
     };
     window.addEventListener("paste", paste);
@@ -174,7 +188,10 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
     setBusy(true);
     setError(undefined);
     setResult(undefined);
-    searchImage(queryFile, intent, collection, limit, request.signal).then((response) => {
+    const search = multiple
+      ? searchImages(files, intent === "partial" ? "exact" : intent, collection, limit, combination, request.signal)
+      : searchImage(queryFile, intent, collection, limit, request.signal);
+    search.then((response) => {
       if (pending.current === request) setResult(response);
     }).catch((failure: unknown) => {
       if (pending.current === request) setError(describeError(failure));
@@ -191,10 +208,11 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
       <h1>Image search</h1>
       <div className="workspace">
         <section className="query" aria-labelledby="query-heading">
-          <h2 id="query-heading">Query image</h2>
+          <h2 id="query-heading">{multiple ? "Query images" : "Query image"}</h2>
           <form onSubmit={submit}>
             <div
               className="drop-area"
+              data-multiple={multiple}
               data-dragging={dragging}
               onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
               onDragOver={(event) => event.preventDefault()}
@@ -204,7 +222,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
               onDrop={(event) => {
                 event.preventDefault();
                 setDragging(false);
-                accept(event.dataTransfer.files.item(0) ?? undefined);
+                accept(Array.from(event.dataTransfer.files));
               }}
             >
               <input
@@ -214,23 +232,59 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
                 tabIndex={-1}
                 aria-label="Query image file"
                 accept={FILE_TYPES}
+                multiple={maxImages > 1}
                 onChange={(event) => {
-                  accept(event.currentTarget.files?.item(0) ?? undefined);
+                  accept(Array.from(event.currentTarget.files ?? []));
                   event.currentTarget.value = "";
                 }}
               />
               {file ? (
                 <>
-                  {preview && <img className="query-preview" src={preview} alt="Query image preview" />}
-                  <span className="filename" title={file.name}>{file.name}</span>
+                  {!multiple && preview && <img className="query-preview" src={preview} alt="Query image preview" />}
+                  {!multiple && <span className="filename" title={file.name}>{file.name}</span>}
                   {crop && <span className="crop-status" role="status">Crop applied</span>}
                 </>
               ) : (
-                <p>Drop an image here or paste from the clipboard.</p>
+                <p>Drop images here or paste an image from the clipboard.</p>
               )}
-              <button type="button" onClick={() => picker.current?.click()}>{file ? "Replace image" : "Choose image"}</button>
+              <div className="query-actions">
+                <button type="button" onClick={() => picker.current?.click()}>
+                  {multiple ? "Replace images" : file ? "Replace image" : "Choose image"}
+                </button>
+                {file && files.length < maxImages && (
+                  <>
+                    <input
+                      className="sr-only"
+                      ref={addPicker}
+                      type="file"
+                      tabIndex={-1}
+                      aria-label="Additional query images"
+                      accept={FILE_TYPES}
+                      multiple
+                      onChange={(event) => {
+                        const added = Array.from(event.currentTarget.files ?? []);
+                        if (added.length > 0) accept([...files, ...added]);
+                        event.currentTarget.value = "";
+                      }}
+                    />
+                    <button type="button" onClick={() => addPicker.current?.click()}>Add images</button>
+                  </>
+                )}
+              </div>
             </div>
-            {file && (editingCrop ? (
+            {multiple && (
+              <ol className="query-files" aria-label="Query images">
+                {files.map((image, position) => (
+                  <QueryFile
+                    key={`${position}-${image.name}-${image.lastModified}`}
+                    file={image}
+                    position={position}
+                    remove={() => updateFiles(files.filter((_, index) => position !== index))}
+                  />
+                ))}
+              </ol>
+            )}
+            {file && !multiple && (editingCrop ? (
               <CropEditor
                 file={file}
                 maxSize={maxSize}
@@ -247,7 +301,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
             <fieldset className="intent">
               <legend>Match type</legend>
               <div>
-                {(index?.capabilities.intents ?? ["exact", "copy"] as const).map((choice) => (
+                {(index?.capabilities.intents ?? ["exact", "copy"] as const).filter((choice) => !multiple || choice !== "partial").map((choice) => (
                   <label key={choice}>
                     <input
                       type="radio"
@@ -261,6 +315,18 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
                 ))}
               </div>
             </fieldset>
+            {multiple && (
+              <label className="select-field">
+                Combine results
+                <select value={combination} onChange={(event) => {
+                  clearResult();
+                  setCombination(event.currentTarget.value === "intersection" ? "intersection" : "union");
+                }}>
+                  <option value="union">Match any image</option>
+                  <option value="intersection">Match every image</option>
+                </select>
+              </label>
+            )}
             <label className="select-field">
               Collection
               <select value={collection} onChange={(event) => { clearResult(); chooseCollection(event.currentTarget.value); }}>
@@ -283,5 +349,23 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
         <Results result={resultMatchesQuery ? result : undefined} busy={busy} queryPreview={preview} />
       </div>
     </>
+  );
+}
+
+function QueryFile({ file, position, remove }: { file: File; position: number; remove: () => void }) {
+  const [preview, setPreview] = useState<string>();
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  return (
+    <li>
+      {preview && <img src={preview} alt="" />}
+      <span className="filename" title={file.name}>{position + 1}. {file.name}</span>
+      <button type="button" aria-label={`Remove query ${position + 1}, ${file.name}`} onClick={remove}>Remove</button>
+    </li>
   );
 }

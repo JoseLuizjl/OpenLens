@@ -2,16 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::index::require_collection;
-use crate::media::fingerprint_file;
+use crate::media::{Fingerprints, fingerprint_encoded, fingerprint_file};
 use crate::search::{search_fingerprints, validate_occurrence_limit};
 use crate::{CopyCandidate, Error, ExactMatch, ImageSearchIntent, Index, Result, SearchStatus};
 
-const MAX_QUERY_IMAGES: usize = 8;
+pub const MAX_QUERY_IMAGES: usize = 8;
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryCombination {
     Union,
@@ -64,17 +64,42 @@ impl Index {
         intent: ImageSearchIntent,
         combination: QueryCombination,
     ) -> Result<MultiImageSearch> {
-        validate_occurrence_limit(limit)?;
-        if !(2..=MAX_QUERY_IMAGES).contains(&paths.len()) {
-            return Err(Error::InvalidInput(format!(
-                "multi-image search requires between 2 and {MAX_QUERY_IMAGES} images"
-            )));
-        }
+        validate_query_count(paths.len(), limit)?;
         let started = Instant::now();
         let prepared = paths
             .iter()
             .map(|path| fingerprint_file(path, intent.fingerprint_mode()))
             .collect::<Result<Vec<_>>>()?;
+        self.combine_image_fingerprints(prepared, collection, limit, intent, combination, started)
+    }
+
+    pub fn search_multiple_image_bytes(
+        &mut self,
+        images: &[impl AsRef<[u8]>],
+        collection: &str,
+        limit: u32,
+        intent: ImageSearchIntent,
+        combination: QueryCombination,
+    ) -> Result<MultiImageSearch> {
+        validate_query_count(images.len(), limit)?;
+        let started = Instant::now();
+        let prepared = images
+            .iter()
+            .map(|image| fingerprint_encoded(image.as_ref(), intent.fingerprint_mode()))
+            .collect::<Result<Vec<_>>>()?;
+        self.combine_image_fingerprints(prepared, collection, limit, intent, combination, started)
+    }
+
+    fn combine_image_fingerprints(
+        &mut self,
+        prepared: Vec<Fingerprints>,
+        collection: &str,
+        limit: u32,
+        intent: ImageSearchIntent,
+        combination: QueryCombination,
+        started: Instant,
+    ) -> Result<MultiImageSearch> {
+        let query_count = prepared.len();
         let snapshot = self.connection.transaction()?;
         require_collection(&snapshot, collection)?;
         let generation = snapshot.query_row(
@@ -111,7 +136,7 @@ impl Index {
 
         let required = match combination {
             QueryCombination::Union => 1,
-            QueryCombination::Intersection => paths.len(),
+            QueryCombination::Intersection => query_count,
         };
         let mut groups: Vec<_> = groups
             .into_iter()
@@ -161,12 +186,22 @@ impl Index {
                 ImageSearchIntent::Copy => "copy",
             },
             combination,
-            query_count: paths.len(),
+            query_count,
             groups,
             degraded_capabilities: degraded.into_iter().collect(),
             elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
     }
+}
+
+fn validate_query_count(count: usize, limit: u32) -> Result<()> {
+    validate_occurrence_limit(limit)?;
+    if !(2..=MAX_QUERY_IMAGES).contains(&count) {
+        return Err(Error::InvalidInput(format!(
+            "multi-image search requires between 2 and {MAX_QUERY_IMAGES} images"
+        )));
+    }
+    Ok(())
 }
 
 impl AssetGroup {

@@ -39,7 +39,17 @@ includes its display name and observation time. A valid no-match uses HTTP
 200 with `status: no_match`. Copy candidates remain unverified and can produce
 `status: partial`.
 
-Submit one multipart image of at most 32 MiB. Uploads have a 15-second
+Use `combine=union` or `combine=intersection` with two to eight `image` fields
+for exact and copy search. The response groups findings by canonical asset ID.
+Each group gives the one-based query position, rank, and supporting evidence.
+Intersection requires evidence from all submitted images within the candidate
+limit. The request body limit covers both modes.
+
+~~~sh
+curl -F 'image=@front.png' -F 'image=@side.png' 'http://127.0.0.1:8080/v1/search?intent=copy&combine=intersection'
+~~~
+
+Submit up to 32 MiB of image data per request. Uploads have a 15-second
 deadline, and the daemon processes query bytes in memory. An invalid request
 returns a JSON error envelope with a stable code
 and message. A busy daemon returns HTTP 429. Requests can retry when another
