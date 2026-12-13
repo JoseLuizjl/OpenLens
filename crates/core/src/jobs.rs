@@ -1,14 +1,16 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::index::require_collection;
+use crate::index::{require_collection, schema_version};
+use crate::manifest::{IngestItem, Record, read_row, resolve_path};
 use crate::{Error, Index, IngestReport, Result};
 
+pub(crate) const INGEST_JOB_SCHEMA_VERSION: i64 = 7;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REPORT_ROWS: u32 = 1000;
 
@@ -81,6 +83,14 @@ impl Index {
     }
 
     pub fn ingest_job(&self, id: i64) -> Result<IngestJobSummary> {
+        self.find_ingest_job(id)?
+            .ok_or_else(|| Error::InvalidInput(format!("unknown ingest job {id}")))
+    }
+
+    pub fn find_ingest_job(&self, id: i64) -> Result<Option<IngestJobSummary>> {
+        if schema_version(&self.connection)? < INGEST_JOB_SCHEMA_VERSION {
+            return Ok(None);
+        }
         let summary = self
             .connection
             .query_row(
@@ -89,13 +99,17 @@ impl Index {
                 [id],
                 read_summary,
             )
-            .optional()?
-            .ok_or_else(|| Error::InvalidInput(format!("unknown ingest job {id}")))?;
-        self.observed_job(summary)
+            .optional()?;
+        summary
+            .map(|summary| self.observed_job(summary))
+            .transpose()
     }
 
     pub fn ingest_jobs(&self, limit: u32) -> Result<Vec<IngestJobSummary>> {
         validate_report_limit(limit)?;
+        if schema_version(&self.connection)? < INGEST_JOB_SCHEMA_VERSION {
+            return Ok(Vec::new());
+        }
         let mut statement = self.connection.prepare(
             "SELECT id, state, rows_done, failed_rows, cancel_requested, updated_at
              FROM ingest_jobs ORDER BY id DESC LIMIT ?1",
@@ -198,6 +212,54 @@ impl Index {
 }
 
 impl IngestJob<'_> {
+    pub fn process_saved<E: From<Error>>(
+        mut self,
+        saved: IngestJobInput,
+        mut cancellation_requested: impl FnMut() -> std::result::Result<bool, E>,
+        mut emit: impl FnMut(&Record<IngestReport>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<IngestJobSummary, E> {
+        let mut reader = Cursor::new(saved.bytes);
+        reader.set_position(u64::from(saved.offset));
+        let mut line = saved.rows_done;
+        let mut buffer = Vec::new();
+        let cancelled = loop {
+            if self.cancellation_requested()? || cancellation_requested()? {
+                break true;
+            }
+            let row = read_row::<IngestItem>(&mut reader, &mut buffer).map_err(|error| {
+                Error::InvalidIndex(format!(
+                    "cannot read saved manifest for job {}: {error}",
+                    self.id
+                ))
+            })?;
+            let Some(row) = row else { break false };
+            line += 1;
+            let result = row.and_then(|item| {
+                let result = (|| {
+                    let path = resolve_path(&saved.base, &item.path)?;
+                    let collection = item.collection.as_deref().unwrap_or(&saved.collection);
+                    self.ingest(&path, collection, item.recursive.unwrap_or(saved.recursive))
+                })();
+                result
+                    .map(|report| {
+                        let partial = report.failed > 0;
+                        (report, partial)
+                    })
+                    .map_err(|error| error.to_string())
+            });
+            let record = Record::from_result(u64::from(line), result);
+            let encoded = serde_json::to_string(&record).map_err(|error| {
+                Error::InvalidIndex(format!("cannot encode an ingest result: {error}"))
+            })?;
+            let offset = u32::try_from(reader.position()).map_err(|_| {
+                Error::InvalidIndex("saved manifest position exceeds its limit".into())
+            })?;
+            self.checkpoint(line, offset, &encoded, record.failed())?;
+            emit(&record)?;
+        };
+        Ok(self.finish(cancelled)?)
+    }
+
     pub fn cancellation_requested(&self) -> Result<bool> {
         Ok(self.index.connection.query_row(
             "SELECT cancel_requested FROM ingest_jobs WHERE id = ?1",

@@ -14,7 +14,7 @@ use crate::{Error, Result};
 
 pub(crate) const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = crate::jobs::INGEST_JOB_SCHEMA_VERSION;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -474,9 +474,9 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
         transaction.execute_batch(include_str!("schema_video.sql"))?;
         transaction.pragma_update(None, "user_version", crate::video::VIDEO_SCHEMA_VERSION)?;
     }
-    if version < 7 {
+    if version < crate::jobs::INGEST_JOB_SCHEMA_VERSION {
         transaction.execute_batch(include_str!("schema_v7.sql"))?;
-        transaction.pragma_update(None, "user_version", 7)?;
+        transaction.pragma_update(None, "user_version", crate::jobs::INGEST_JOB_SCHEMA_VERSION)?;
     }
     Ok(())
 }
@@ -589,6 +589,8 @@ mod tests {
 
         let mut reader = Index::open_read_only(root.path()).unwrap();
         assert_eq!(reader.stats().unwrap().schema_version, version);
+        assert!(reader.find_ingest_job(1).unwrap().is_none());
+        assert!(reader.ingest_jobs(1).unwrap().is_empty());
         let exact = reader.search_exact(&image, "default", 20).unwrap();
         assert_eq!(exact.matches[0].match_type, MatchType::ExactBytes);
         if version == 1 {

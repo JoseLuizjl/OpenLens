@@ -367,6 +367,175 @@ fn combines_uploaded_images_with_scoped_and_redacted_evidence() {
 }
 
 #[test]
+fn resumes_an_interrupted_ingest_checkpoint_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let first = temp.path().join("first.png");
+    let second = temp.path().join("second.png");
+    let manifest = temp.path().join("manifest.jsonl");
+    RgbImage::from_pixel(32, 32, Rgb([18, 90, 140]))
+        .save(&first)
+        .unwrap();
+    RgbImage::from_pixel(32, 32, Rgb([160, 42, 11]))
+        .save(&second)
+        .unwrap();
+    let prefix = "{\"path\":\"first.png\"}\n";
+    std::fs::write(&manifest, format!("{prefix}{{\"path\":\"second.png\"}}\n")).unwrap();
+
+    cli_json(&index, &["init"]);
+    let mut writer = openlens_core::Index::open(&index).unwrap();
+    let queued = writer
+        .create_ingest_job(&manifest, "default", false)
+        .unwrap();
+    let (mut lease, _) = writer.begin_ingest_job(queued.id, false).unwrap();
+    let report = lease.ingest(&first, "default", false).unwrap();
+    assert_eq!(report.indexed, 1);
+    let record = serde_json::json!({"line":1,"status":"ok","result":report});
+    lease
+        .checkpoint(
+            1,
+            u32::try_from(prefix.len()).unwrap(),
+            &record.to_string(),
+            false,
+        )
+        .unwrap();
+
+    let (_daemon, address) = serve(&index);
+    let authority = address.to_string();
+    let route = format!("/v1/jobs/{}/resume", queued.id);
+    let post = |route: &str, headers: &str| {
+        let (status, body) = request(address, &authority, "POST", route, headers, b"");
+        (status, json(&body))
+    };
+    let local = format!("Origin: http://{authority}\r\nSec-Fetch-Site: same-origin\r\n");
+    assert_eq!(post(&route, &local).0, 409);
+    assert_eq!(post("/v1/jobs/-1/resume", &local).0, 400);
+    assert_eq!(post("/v1/jobs/999/resume", &local).0, 404);
+    drop(lease);
+    drop(writer);
+
+    assert_eq!(post(&route, "Origin: https://example.invalid\r\n").0, 403);
+    assert_eq!(
+        cli_json(&index, &["jobs", "list"])[0]["state"],
+        "interrupted"
+    );
+    let (status, accepted) = post(&route, &local);
+    assert_eq!(status, 202, "{accepted}");
+    assert_eq!(accepted["id"], queued.id);
+    assert_eq!(accepted["status_url"], format!("/v1/jobs/{}", queued.id));
+    assert!(accepted.get("path").is_none());
+
+    let deadline = std::time::Instant::now() + HTTP_TIMEOUT;
+    loop {
+        let (status, body) = request(
+            address,
+            &authority,
+            "GET",
+            accepted["status_url"].as_str().unwrap(),
+            "",
+            b"",
+        );
+        assert_eq!(status, 200);
+        let job = json(&body);
+        if job["state"] == "finished" {
+            assert_eq!(job["rows_done"], 2);
+            assert_eq!(job["failed_rows"], 0);
+            break;
+        }
+        assert_eq!(job["state"], "running", "{job}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "ingest worker did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let results = cli_json(&index, &["jobs", "results", &queued.id.to_string()]);
+    assert_eq!(results.as_array().unwrap().len(), 2);
+    assert_eq!(results[0], record);
+    assert_eq!(results[1]["result"]["indexed"], 1);
+    assert_eq!(
+        cli_json(&index, &["search", second.to_str().unwrap()])["status"],
+        "match"
+    );
+    assert_eq!(post(&route, &local).0, 409);
+}
+
+#[test]
+fn reads_and_cancels_persistent_jobs_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let photo = temp.path().join("source.png");
+    let manifest = temp.path().join("private-manifest-name.jsonl");
+    RgbImage::from_pixel(32, 32, Rgb([10, 70, 150]))
+        .save(&photo)
+        .unwrap();
+    std::fs::write(&manifest, "{\"path\":\"source.png\"}\n").unwrap();
+
+    cli_json(&index, &["init"]);
+    let mut writer = openlens_core::Index::open(&index).unwrap();
+    let queued = writer
+        .create_ingest_job(&manifest, "default", false)
+        .unwrap();
+    drop(writer);
+    let (_daemon, address) = serve(&index);
+    let authority = address.to_string();
+    let get = |route: &str| {
+        let (status, body) = request(address, &authority, "GET", route, "", b"");
+        (status, json(&body))
+    };
+    let job = format!("/v1/jobs/{}", queued.id);
+    let cancel = format!("{job}/cancel");
+    let (status, jobs) = get("/v1/jobs?limit=1");
+    assert_eq!(status, 200);
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    assert_eq!(jobs[0]["id"], queued.id);
+    assert_eq!(jobs[0]["state"], "pending");
+    assert_eq!(jobs[0]["rows_done"], 0);
+    assert!(!jobs.to_string().contains("private-manifest-name"));
+    assert!(jobs[0].get("manifest").is_none());
+    assert_eq!(get(&job), (200, jobs[0].clone()));
+    assert_eq!(get("/v1/jobs?limit=0").0, 400);
+    assert_eq!(get("/v1/jobs/-1").1["error"]["code"], "invalid_job_id");
+    assert_eq!(get("/v1/jobs/999").1["error"]["code"], "job_not_found");
+
+    let (status, response) = request(
+        address,
+        &authority,
+        "POST",
+        &cancel,
+        "Origin: https://example.invalid\r\n",
+        b"",
+    );
+    assert_eq!(status, 403);
+    assert_eq!(json(&response)["error"]["code"], "forbidden_origin");
+    assert_eq!(get(&job).1["state"], "pending");
+
+    let headers = format!("Origin: http://{authority}\r\nSec-Fetch-Site: same-origin\r\n");
+    let post = |route: &str| {
+        let (status, response) = request(address, &authority, "POST", route, &headers, b"");
+        (status, json(&response))
+    };
+    for _ in 0..2 {
+        let (status, response) = post(&cancel);
+        assert_eq!(status, 200);
+        assert_eq!(response["state"], "cancelled");
+        assert_eq!(response["cancel_requested"], true);
+        assert_eq!(response["rows_done"], 0);
+    }
+    assert_eq!(post("/v1/jobs/999/cancel").0, 404);
+
+    let result = cli_json(&index, &["jobs", "resume", &queued.id.to_string()]);
+    assert_eq!(result[0]["status"], "ok");
+    let (status, finished) = get(&job);
+    assert_eq!(status, 200);
+    assert_eq!(finished["state"], "finished");
+    assert_eq!(finished["rows_done"], 1);
+    assert_eq!(finished["failed_rows"], 0);
+    assert_eq!(finished["cancel_requested"], false);
+    assert_eq!(post(&cancel), (200, finished));
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

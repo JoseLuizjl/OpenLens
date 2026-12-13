@@ -1,10 +1,10 @@
-use std::io::{Cursor, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use openlens_core::{Error, Index, IngestJobSummary};
+use openlens_core::{Index, IngestJobSummary};
 
-use crate::batch::{self, IngestItem, Record};
+use crate::batch;
 use crate::{CliError, Format, output};
 
 #[derive(Subcommand)]
@@ -97,51 +97,25 @@ pub(crate) fn execute(
     format: Format,
     writer: &mut impl Write,
 ) -> Result<u8, CliError> {
-    let (mut job, saved) = index.begin_ingest_job(id, resume)?;
-    let mut reader = Cursor::new(saved.bytes);
-    reader.set_position(u64::from(saved.offset));
-    let mut line = saved.rows_done;
-    let mut buffer = Vec::new();
+    let (job, saved) = index.begin_ingest_job(id, resume)?;
     let mut emitted = false;
     eprintln!("Ingest job {id}");
     if matches!(format, Format::Json) {
         writeln!(writer, "[")?;
     }
 
-    let cancelled = loop {
-        if job.cancellation_requested()? || batch::cancellation_requested(cancel_file)? {
-            break true;
-        }
-        let row = batch::read_row::<IngestItem>(&mut reader, &mut buffer).map_err(|error| {
-            CliError::Configuration(format!("cannot read saved manifest for job {id}: {error}"))
-        })?;
-        let Some(row) = row else { break false };
-        line += 1;
-        let result = row.and_then(|item| {
-            let result = (|| {
-                let path = batch::resolve_path(&saved.base, &item.path)?;
-                let collection = item.collection.as_deref().unwrap_or(&saved.collection);
-                job.ingest(&path, collection, item.recursive.unwrap_or(saved.recursive))
-            })();
-            result
-                .map(|report| {
-                    let partial = report.failed > 0;
-                    (report, partial)
-                })
-                .map_err(|error| error.to_string())
-        });
-        let record = Record::from_result(u64::from(line), result);
-        let encoded = serde_json::to_string(&record)?;
-        let offset = u32::try_from(reader.position())
-            .map_err(|_| Error::InvalidIndex("saved manifest position exceeds its limit".into()))?;
-        job.checkpoint(line, offset, &encoded, record.failed())?;
-        batch::write_record(writer, format, &record, emitted)?;
-        emitted = true;
-    };
+    let summary = job.process_saved(
+        saved,
+        || batch::cancellation_requested(cancel_file),
+        |record| {
+            batch::write_record(writer, format, record, emitted)?;
+            emitted = true;
+            Ok(())
+        },
+    )?;
     if matches!(format, Format::Json) {
         writeln!(writer, "\n]")?;
     }
-    let summary = job.finish(cancelled)?;
     write_summary(&mut std::io::stderr().lock(), &summary)?;
     if summary.state == "cancelled" {
         return Ok(130);

@@ -54,6 +54,58 @@ paths:
                 type: array
                 items: { type: string }
         default: { $ref: "#/components/responses/Error" }
+  /v1/jobs:
+    get:
+      operationId: listIngestJobs
+      summary: List local manifest ingest jobs by descending ID
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 50 }
+      responses:
+        "200":
+          description: Persisted job summaries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/IngestJob" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      operationId: readIngestJob
+      summary: Read a local manifest ingest job
+      responses:
+        "200":
+          description: Current progress and cancellation state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestJob" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/cancel:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      operationId: cancelIngestJob
+      summary: Request cancellation before the next manifest row
+      responses:
+        "200":
+          description: Job state after the cancellation request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestJob" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/index/stats:
     get:
       operationId: indexStats
@@ -151,6 +203,35 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/resume:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      operationId: resumeIngestJob
+      summary: Start a worker for a saved local manifest
+      responses:
+        "202":
+          description: The worker acquired the job lease.
+          headers:
+            Location:
+              description: Job status URI.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status_url]
+                properties:
+                  id: { type: integer, format: int64, minimum: 1 }
+                  status_url: { type: string, format: uri-reference }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   responses:
     Error:
@@ -305,6 +386,16 @@ components:
           properties:
             kind: { const: copy_candidate }
             result: { $ref: "#/components/schemas/CopyCandidate" }
+    IngestJob:
+      type: object
+      required: [id, state, rows_done, failed_rows, cancel_requested, updated_at]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        state: { type: string, enum: [pending, running, cancelled, interrupted, finished] }
+        rows_done: { type: integer, minimum: 0 }
+        failed_rows: { type: integer, minimum: 0 }
+        cancel_requested: { type: boolean }
+        updated_at: { type: string, format: date-time }
 
     SearchResult:
       type: object

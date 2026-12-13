@@ -1,11 +1,13 @@
 mod http_error;
+mod ingest_resume;
+mod jobs;
 mod preview;
 mod search;
 mod static_site;
 
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -72,8 +74,12 @@ pub fn run(
             .route("/v1/capabilities", get(capabilities))
             .route("/v1/collections", get(collections))
             .route("/v1/index/stats", get(index_stats))
+            .route("/v1/jobs", get(jobs::list))
+            .route("/v1/jobs/{id}", get(jobs::status))
+            .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
             .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
+            .route("/v1/jobs/{id}/resume", post(ingest_resume::resume))
             .route("/v1/openapi.yaml", get(openapi))
             .fallback(not_found)
             .method_not_allowed_fallback(method_not_allowed)
@@ -102,6 +108,7 @@ struct ApiState {
     default_authority: Option<Arc<str>>,
     origin: Arc<str>,
     slots: Arc<Semaphore>,
+    ingest_slots: Arc<Semaphore>,
     site: Option<Arc<static_site::Site>>,
 }
 
@@ -124,6 +131,7 @@ impl ApiState {
             authority: authority.into(),
             default_authority,
             slots: Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
+            ingest_slots: Arc::new(Semaphore::new(1)),
             site,
         }
     }
@@ -140,10 +148,19 @@ impl ApiState {
         slot: OwnedSemaphorePermit,
         action: impl FnOnce(&mut Index) -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
+        self.index_with(slot, Index::open_read_only, action).await
+    }
+
+    async fn index_with<T: Send + 'static>(
+        &self,
+        slot: OwnedSemaphorePermit,
+        open: fn(&Path) -> openlens_core::Result<Index>,
+        action: impl FnOnce(&mut Index) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
         let directory = Arc::clone(&self.index_directory);
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            let mut index = Index::open_read_only(&directory).map_err(ApiError::index)?;
+            let mut index = open(&directory).map_err(ApiError::index)?;
             action(&mut index)
         })
         .await
