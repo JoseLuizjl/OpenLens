@@ -6,10 +6,11 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::index::require_collection;
+use crate::index::{require_collection, schema_version};
 use crate::manifest::{IngestItem, Record, read_row, resolve_path};
 use crate::{Error, Index, IngestReport, Result};
 
+pub(crate) const INGEST_JOB_SCHEMA_VERSION: i64 = 7;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REPORT_ROWS: u32 = 1000;
 
@@ -82,6 +83,14 @@ impl Index {
     }
 
     pub fn ingest_job(&self, id: i64) -> Result<IngestJobSummary> {
+        self.find_ingest_job(id)?
+            .ok_or_else(|| Error::InvalidInput(format!("unknown ingest job {id}")))
+    }
+
+    pub fn find_ingest_job(&self, id: i64) -> Result<Option<IngestJobSummary>> {
+        if schema_version(&self.connection)? < INGEST_JOB_SCHEMA_VERSION {
+            return Ok(None);
+        }
         let summary = self
             .connection
             .query_row(
@@ -90,13 +99,17 @@ impl Index {
                 [id],
                 read_summary,
             )
-            .optional()?
-            .ok_or_else(|| Error::InvalidInput(format!("unknown ingest job {id}")))?;
-        self.observed_job(summary)
+            .optional()?;
+        summary
+            .map(|summary| self.observed_job(summary))
+            .transpose()
     }
 
     pub fn ingest_jobs(&self, limit: u32) -> Result<Vec<IngestJobSummary>> {
         validate_report_limit(limit)?;
+        if schema_version(&self.connection)? < INGEST_JOB_SCHEMA_VERSION {
+            return Ok(Vec::new());
+        }
         let mut statement = self.connection.prepare(
             "SELECT id, state, rows_done, failed_rows, cancel_requested, updated_at
              FROM ingest_jobs ORDER BY id DESC LIMIT ?1",

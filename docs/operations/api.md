@@ -61,6 +61,22 @@ listener. Browser calls use the same origin as the server. HTTP responses
 avoid caches, and the API exposes display names in place of filesystem paths.
 Network acquisition is disabled for this API.
 
+## Manifest ingest jobs
+
+Use `GET /v1/jobs` to list local manifest jobs and `GET /v1/jobs/{id}` for
+progress on a job from `openlens index add --manifest … --job`. Each summary
+includes the state, completed and failed row counts, and last update time.
+
+Send `POST /v1/jobs/{id}/cancel` to request a stop before the next manifest row.
+Send `POST /v1/jobs/{id}/resume` to continue a cancelled or interrupted job.
+A `202 Accepted` response means the worker acquired the lease. Read the job
+URI in the `Location` header to track progress. Each daemon runs one manifest
+worker at a time. A running or finished job returns `409 Conflict` when
+another resume request targets it.
+
+The CLI can also resume a job with `openlens jobs resume ID`.
+
+
 ## Indexed image previews
 
 Request `GET /v1/assets/{id}/preview?collection=default` with an asset ID
