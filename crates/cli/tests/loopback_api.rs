@@ -130,6 +130,80 @@ fn json(body: &[u8]) -> Value {
 }
 
 #[test]
+fn lists_asset_occurrences_with_redacted_generation_checked_pages() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let sources = temp.path().join("private-folder");
+    std::fs::create_dir(&sources).unwrap();
+    let first = sources.join("alpha.png");
+    let second = sources.join("bravo.png");
+    let other = sources.join("private.png");
+    RgbImage::from_pixel(32, 32, Rgb([65, 42, 110]))
+        .save(&first)
+        .unwrap();
+    std::fs::copy(&first, &second).unwrap();
+    std::fs::copy(&first, &other).unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    for path in [&first, &second] {
+        cli_json(&index, &["index", "add", path.to_str().unwrap()]);
+    }
+    let exact = cli_json(&index, &["search", first.to_str().unwrap()]);
+    let id = exact["matches"][0]["asset_id"].as_str().unwrap();
+
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let route = format!("/v1/assets/{id}/occurrences");
+    let read = |path: &str| request(address, &host, "GET", path, "", &[]);
+
+    let (status, body) = read(&format!("{route}?limit=1"));
+    assert_eq!(status, 200);
+    assert!(!String::from_utf8_lossy(&body).contains("private-folder"));
+    let first_page = json(&body);
+    assert_eq!(first_page["asset_id"], id);
+    assert_eq!(first_page["collection"], "default");
+    assert_eq!(first_page["occurrence_count"], 2);
+    assert_eq!(first_page["next_offset"], 1);
+    assert_eq!(first_page["occurrences"][0]["display_name"], "alpha.png");
+    assert!(first_page["occurrences"][0]["observed_at"].is_string());
+    let generation = first_page["generation"].as_i64().unwrap();
+
+    let next = format!("{route}?limit=1&offset=1&generation={generation}");
+    let (status, body) = read(&next);
+    assert_eq!(status, 200);
+    let second_page = json(&body);
+    assert_eq!(second_page["generation"], generation);
+    assert_eq!(second_page["occurrences"][0]["display_name"], "bravo.png");
+    assert!(second_page["next_offset"].is_null());
+
+    let (status, body) = read(&format!("{route}?offset=1"));
+    assert_eq!(status, 400);
+    assert_eq!(json(&body)["error"]["code"], "invalid_occurrence_request");
+    let (status, body) = read(&format!("{route}?collection=private"));
+    assert_eq!(status, 404);
+    assert_eq!(json(&body)["error"]["code"], "asset_not_found");
+
+    cli_json(
+        &index,
+        &[
+            "index",
+            "add",
+            other.to_str().unwrap(),
+            "--collection",
+            "private",
+        ],
+    );
+    let (status, body) = read(&next);
+    assert_eq!(status, 409);
+    assert_eq!(json(&body)["error"]["code"], "index_generation_changed");
+    let (status, body) = read(&format!("{route}?collection=private"));
+    assert_eq!(status, 200);
+    let private = json(&body);
+    assert_eq!(private["occurrence_count"], 1);
+    assert_eq!(private["occurrences"][0]["display_name"], "private.png");
+}
+
+#[test]
 fn preview_uses_a_digest_checked_source_in_the_requested_collection() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");
