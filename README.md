@@ -117,6 +117,22 @@ the directory containing FFmpeg and FFprobe.
 cargo test --locked -p openlens --test video_pts -- --include-ignored
 ```
 
+## Reconcile local collections
+
+After moving or deleting local files, preview the affected indexed paths under
+an existing directory and apply the removals when ready.
+
+```sh
+openlens --index ./data --offline index reconcile ./images --collection photos
+openlens --index ./data --offline index reconcile ./images --collection photos --yes
+openlens --index ./data --offline index remove ./images/old.png --collection photos --yes
+```
+
+These commands update index records only. Originals and occurrences in other
+collections are preserved. Reconciliation checks that indexed paths still name
+regular files and skips directory links. Run `index add` again to update the
+records for files whose contents have changed.
+
 ## Back up and restore an index
 
 Choose new export and restore directories with an existing parent.

@@ -13,6 +13,7 @@ mod perceptual;
 #[cfg(feature = "onnx")]
 mod pillow_resize;
 mod preview;
+mod reconciliation;
 mod regions;
 mod search;
 mod vectors;
@@ -30,6 +31,7 @@ pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use multi_search::{AssetGroup, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;
+pub use reconciliation::{ReconciliationReport, RemovedOccurrences};
 #[cfg(feature = "regions")]
 pub use regions::{RegionIn, RegionalAlignment, RegionalMatch, RegionalSearch};
 pub use search::{
