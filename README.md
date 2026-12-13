@@ -168,6 +168,14 @@ collections are preserved. Reconciliation checks that indexed paths still name
 regular files and skips directory links. Run `index add` again to update the
 records for files whose contents have changed.
 
+Put a UTF-8 `.openlensignore` file at the directory passed to `index add` to
+exclude local paths. Use one case-sensitive, root-relative glob per line with
+`/` separators. For example, `cache/` skips that directory and its contents,
+and `**/generated-*.png` skips generated PNGs at any depth. Blank lines and
+lines beginning with `#` are comments. The file supports up to 256 rules and
+64 KiB. The complete rules file is checked before any entries are ingested.
+To ingest an excluded file on purpose, pass the file directly to `index add`.
+
 ## Back up and restore an index
 
 Choose new export and restore directories with an existing parent.
