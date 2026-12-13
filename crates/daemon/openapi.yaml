@@ -31,13 +31,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [schema_version, intents, max_upload_bytes, network_acquisition]
+                required: [schema_version, intents, max_upload_bytes, max_query_images, network_acquisition]
                 properties:
                   schema_version: { const: "1.0" }
                   intents:
                     type: array
                     items: { $ref: "#/components/schemas/Intent" }
-                  max_upload_bytes: { type: integer }
+                  max_upload_bytes: { type: integer, description: Maximum combined size of query images in bytes }
+                  max_query_images: { type: integer }
                   network_acquisition: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
   /v1/collections:
@@ -76,7 +77,7 @@ paths:
   /v1/search:
     post:
       operationId: searchImage
-      summary: Search a collection with an uploaded image
+      summary: Search a collection with one or more uploaded images
       parameters:
         - in: query
           name: collection
@@ -90,6 +91,10 @@ paths:
         - in: query
           name: limit
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: combine
+          description: Required for multiple images. Combine exact or copy evidence from any query or from every query.
+          schema: { $ref: "#/components/schemas/QueryCombination" }
       requestBody:
         required: true
         content:
@@ -100,14 +105,22 @@ paths:
               additionalProperties: false
               properties:
                 image:
-                  type: string
-                  format: binary
+                  description: Send the image field once for a single query. Repeat it in query order for two to eight images when combine is set.
+                  oneOf:
+                    - { type: string, format: binary }
+                    - type: array
+                      minItems: 2
+                      maxItems: 8
+                      items: { type: string, format: binary }
       responses:
         "200":
-          description: Identity matches, unverified copy candidates, or verified regional matches.
+          description: Single-image findings or grouped evidence in query order.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SearchResult" }
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/SearchResult" }
+                  - { $ref: "#/components/schemas/MultiSearchResult" }
         "501": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /v1/assets/{id}/preview:
@@ -246,6 +259,53 @@ components:
         matches:
           type: array
           items: { $ref: "#/components/schemas/RegionalMatch" }
+    QueryCombination:
+      type: string
+      enum: [union, intersection]
+    MultiSearchResult:
+      type: object
+      required: [schema_version, status, collection, generation, intent, combination, query_count, groups, degraded_capabilities, elapsed_ms]
+      properties:
+        schema_version: { const: "1.0" }
+        status: { type: string, enum: [match, no_match, partial] }
+        collection: { type: string }
+        generation: { type: integer }
+        intent: { type: string, enum: [exact, copy] }
+        combination: { $ref: "#/components/schemas/QueryCombination" }
+        query_count: { type: integer, minimum: 2, maximum: 8 }
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/AssetGroup" }
+        degraded_capabilities:
+          type: array
+          items: { type: string }
+        elapsed_ms: { type: number, minimum: 0 }
+    AssetGroup:
+      type: object
+      required: [asset_id, exact_queries, verification, evidence]
+      properties:
+        asset_id: { type: string }
+        exact_queries: { type: integer, minimum: 0, maximum: 8 }
+        verification: { type: string, enum: [exact, unverified] }
+        evidence:
+          type: array
+          items: { $ref: "#/components/schemas/QueryEvidence" }
+    QueryEvidence:
+      type: object
+      required: [query, rank]
+      properties:
+        query: { type: integer, minimum: 1, maximum: 8 }
+        rank: { type: integer, minimum: 1 }
+      oneOf:
+        - required: [kind, result]
+          properties:
+            kind: { const: exact }
+            result: { $ref: "#/components/schemas/ExactMatch" }
+        - required: [kind, result]
+          properties:
+            kind: { const: copy_candidate }
+            result: { $ref: "#/components/schemas/CopyCandidate" }
+
     SearchResult:
       type: object
       required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]

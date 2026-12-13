@@ -17,6 +17,11 @@ accepts a dragged rectangle or numeric bounds. Exact results show the matched
 occurrences. Copy candidates show their individual Hamming distances and
 verification status.
 
+Use **Add images** to include more views, or select multiple files at once.
+**Match any image** keeps groups with evidence from any submitted image.
+**Match every image** requires evidence from all of them. Expand a result's
+query evidence to see its rank and supporting matches.
+
 Build with `--features daemon,regions` and ingest with `openlens index add --regions`
 to use **Find matching regions**. The results show each verified crop or collage
 region and its alignment error.

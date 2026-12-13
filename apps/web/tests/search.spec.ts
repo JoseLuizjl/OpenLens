@@ -104,6 +104,37 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     await page.getByRole("button", { name: "Close comparison" }).click();
     await expect(comparison).toBeHidden();
 
+    const additional = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Add images" }).click();
+    await (await additional).setFiles({ name: "absent.png", mimeType: "image/png", buffer: absent });
+    await expect(page.getByRole("list", { name: "Query images" }).getByRole("listitem")).toHaveCount(2);
+    const unionResponse = page.waitForResponse((response) => response.url().includes("combine=union"));
+    await page.getByRole("button", { name: "Search images" }).click();
+    const union = await (await unionResponse).json();
+    expect(union.query_count).toBe(2);
+    expect(union.groups.map((group: { asset_id: string }) => group.asset_id)).toEqual([expected]);
+    await expect(page.getByText("1 grouped match", { exact: true })).toBeVisible();
+    const groups = page.getByRole("list", { name: "Grouped matches" });
+    await expect(groups.getByText("1 of 2 queries", { exact: false })).toBeVisible();
+    await groups.getByText("Query 1 · Rank 1 · Exact").click();
+    await expect(groups.getByText("Same file bytes", { exact: false })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("grouped.png"), fullPage: true });
+    const desktop = page.viewportSize();
+    if (!desktop) throw new Error("The browser fixture requires a viewport.");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(groups.getByText("Same file bytes", { exact: false })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("grouped-mobile.png"), fullPage: true });
+    await page.setViewportSize(desktop);
+
+    await page.getByLabel("Combine results").selectOption("intersection");
+    const intersectionResponse = page.waitForResponse((response) => response.url().includes("combine=intersection"));
+    await page.getByRole("button", { name: "Search images" }).click();
+    expect((await (await intersectionResponse).json()).groups).toEqual([]);
+    await expect(page.getByText("No grouped matches in default.")).toBeVisible();
+    await page.getByRole("button", { name: "Remove query 2, absent.png" }).click();
+    await expect(page.getByLabel("Combine results")).toHaveCount(0);
+
     await page.getByRole("button", { name: "Crop image" }).click();
     await page.getByLabel("Width (%)").fill("50");
     await page.getByRole("button", { name: "Apply crop" }).click();

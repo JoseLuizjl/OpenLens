@@ -3,34 +3,37 @@ import {
   assetPreviewUrl,
   type CopyCandidate,
   type ExactMatch,
+  type MultiSearchResult,
   type RegionalAlignment,
   type RegionalMatch,
   type SearchResult,
 } from "./api";
 
 interface ResultsProps {
-  result: SearchResult | undefined;
+  result: SearchResult | MultiSearchResult | undefined;
   busy: boolean;
   queryPreview: string | undefined;
 }
 
 export function Results({ result, busy, queryPreview }: ResultsProps) {
   const [selection, setSelection] = useState<{ result: SearchResult; assetId: string }>();
-  const regionalMatches = result?.regional?.matches ?? [];
+  const single = result && "matches" in result ? result : undefined;
+  const grouped = result && "groups" in result ? result : undefined;
+  const regionalMatches = single?.regional?.matches ?? [];
 
   function comparison(assetId: string, alignment?: RegionalAlignment) {
-    if (!result || !queryPreview) return null;
-    const expanded = selection?.result === result && selection.assetId === assetId;
+    if (!single || !queryPreview) return null;
+    const expanded = selection?.result === single && selection.assetId === assetId;
     return (
       <>
         <button type="button" className="compare-button" aria-expanded={expanded}
-          onClick={() => setSelection(expanded ? undefined : { result, assetId })}>
+          onClick={() => setSelection(expanded ? undefined : { result: single, assetId })}>
           {expanded ? "Close comparison" : "Compare with query"}
         </button>
         {expanded && (
           <ImageComparison
             queryPreview={queryPreview}
-            indexedPreview={assetPreviewUrl(assetId, result.collection)}
+            indexedPreview={assetPreviewUrl(assetId, single.collection)}
             alignment={alignment}
           />
         )}
@@ -54,16 +57,17 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
               {result.degraded_capabilities.map((reason) => <li key={reason}>{reason}</li>)}
             </ul>
           )}
-          {result.matches.length > 0 && (
+          {grouped && grouped.groups.length > 0 && <GroupHits result={grouped} />}
+          {single && single.matches.length > 0 && (
             <ul className="result-list" aria-label="Exact matches">
-              {result.matches.map((match) => (
+              {single.matches.map((match) => (
                 <li key={match.asset_id}><ExactHit match={match} />{comparison(match.asset_id)}</li>
               ))}
             </ul>
           )}
-          {result.related.length > 0 && (
+          {single && single.related.length > 0 && (
             <ul className="result-list" aria-label="Copy candidates">
-              {result.related.map((candidate) => (
+              {single.related.map((candidate) => (
                 <li key={candidate.asset_id}><CopyHit hit={candidate} />{comparison(candidate.asset_id)}</li>
               ))}
             </ul>
@@ -81,7 +85,12 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
   );
 }
 
-function resultSummary(result: SearchResult) {
+function resultSummary(result: SearchResult | MultiSearchResult) {
+  if ("groups" in result) {
+    const count = result.groups.length;
+    if (count === 0) return "No grouped matches in " + result.collection + ".";
+    return count + (count === 1 ? " grouped match" : " grouped matches");
+  }
   if (result.regional) {
     switch (result.regional.status) {
       case "matches": {
@@ -102,6 +111,40 @@ function resultSummary(result: SearchResult) {
   return result.status === "partial"
     ? "Search completed with limited evidence."
     : "No matches in " + result.collection + ".";
+}
+
+function GroupHits({ result }: { result: MultiSearchResult }) {
+  return (
+    <ul className="result-list" aria-label="Grouped matches">
+      {result.groups.map((group) => {
+        const first = group.evidence[0];
+        const name = first?.kind === "exact"
+          ? first.result.occurrences[0]?.display_name
+          : first?.result.example_occurrence.display_name;
+        return (
+          <li key={group.asset_id}>
+            <article>
+              <h3>{name ?? "Indexed image"}</h3>
+              <p>
+                {group.evidence.length} of {result.query_count} queries · {group.exact_queries} exact
+                {group.verification === "unverified" && " · Unverified group"}
+              </p>
+              <ul className="query-evidence">
+                {group.evidence.map((item) => (
+                  <li key={item.query}>
+                    <details>
+                      <summary>Query {item.query} · Rank {item.rank} · {item.kind === "exact" ? "Exact" : "Copy candidate"}</summary>
+                      {item.kind === "exact" ? <ExactHit match={item.result} showName={false} /> : <CopyHit hit={item.result} showName={false} />}
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 interface ImageComparisonProps {
@@ -181,12 +224,12 @@ function RegionOverlay({ alignment }: { alignment: RegionalAlignment }) {
   );
 }
 
-function ExactHit({ match }: { match: ExactMatch }) {
+function ExactHit({ match, showName = true }: { match: ExactMatch; showName?: boolean }) {
   const first = match.occurrences[0];
   const exactClass = match.match_type === "exact_bytes" ? "Same file bytes" : "Same decoded pixels";
   return (
     <article>
-      <h3>{first?.display_name ?? "Indexed image"}</h3>
+      {showName && <h3>{first?.display_name ?? "Indexed image"}</h3>}
       <p>{exactClass} · {match.width} × {match.height} px</p>
       <details>
         <summary>{match.occurrence_count} {match.occurrence_count === 1 ? "occurrence" : "occurrences"}</summary>
@@ -203,10 +246,10 @@ function ExactHit({ match }: { match: ExactMatch }) {
   );
 }
 
-function CopyHit({ hit }: { hit: CopyCandidate }) {
+function CopyHit({ hit, showName = true }: { hit: CopyCandidate; showName?: boolean }) {
   return (
     <article>
-      <h3>{hit.example_occurrence.display_name ?? "Indexed image"}</h3>
+      {showName && <h3>{hit.example_occurrence.display_name ?? "Indexed image"}</h3>}
       <p>Unverified copy candidate</p>
       <dl className="distances" aria-label="Hamming distances">
         <div><dt>PDQ</dt><dd>{hit.scores.pdq_hamming} / 256</dd></div>
