@@ -7,7 +7,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Multipart, Query, State};
 use axum::http::StatusCode;
 use openlens_core::{
-    BinaryDistances, ImageSearchIntent, MatchType, Occurrence, SearchResponse, SearchStatus,
+    BinaryDistances, CopyCandidate, ExactMatch, ImageSearchIntent, MAX_QUERY_IMAGES, MatchType,
+    MultiImageSearch, Occurrence, QueryCombination, QueryHit, SearchResponse, SearchStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,7 @@ pub(crate) struct SearchOptions {
     collection: String,
     intent: SearchIntent,
     limit: u32,
+    combine: Option<QueryCombination>,
 }
 
 impl Default for SearchOptions {
@@ -43,6 +45,7 @@ impl Default for SearchOptions {
             collection: "default".into(),
             intent: SearchIntent::Exact,
             limit: 20,
+            combine: None,
         }
     }
 }
@@ -51,12 +54,12 @@ pub(crate) async fn search(
     State(state): State<ApiState>,
     options: Result<Query<SearchOptions>, QueryRejection>,
     multipart: Result<Multipart, MultipartRejection>,
-) -> Result<Json<SearchResult>, ApiError> {
+) -> Result<Json<SearchPayload>, ApiError> {
     let Query(options) = options.map_err(|_| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_options",
-            "Use intent exact, copy, or partial, a collection name, and a limit from 1 to 100.",
+            "Use intent exact, copy, or partial, a collection name, a limit from 1 to 100, and an optional combination of union or intersection.",
         )
     })?;
     if options.collection.len() > 64 || !(1..=100).contains(&options.limit) {
@@ -66,6 +69,13 @@ pub(crate) async fn search(
             "Use a collection name of at most 64 bytes and a limit from 1 to 100.",
         ));
     }
+    if matches!(options.intent, SearchIntent::Partial) && options.combine.is_some() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_options",
+            "Use exact or copy intent to combine multiple images.",
+        ));
+    }
     if matches!(options.intent, SearchIntent::Partial) && !cfg!(feature = "regions") {
         return Err(ApiError::new(
             StatusCode::NOT_IMPLEMENTED,
@@ -73,9 +83,10 @@ pub(crate) async fn search(
             "Partial search requires an OpenLens build with the regions feature.",
         ));
     }
-    let multipart = multipart.map_err(|_| invalid_upload())?;
+    let multiple = options.combine.is_some();
+    let multipart = multipart.map_err(|_| invalid_upload(multiple))?;
     let slot = state.reserve()?;
-    let image = tokio::time::timeout(UPLOAD_TIMEOUT, read_image(multipart))
+    let images = tokio::time::timeout(UPLOAD_TIMEOUT, read_images(multipart, multiple))
         .await
         .map_err(|_| {
             ApiError::new(
@@ -93,67 +104,175 @@ pub(crate) async fn search(
                     #[cfg(feature = "regions")]
                     {
                         let result = index
-                            .search_regions_bytes(&image, &options.collection, options.limit)
+                            .search_regions_bytes(&images[0], &options.collection, options.limit)
                             .map_err(ApiError::index)?;
-                        return Ok(Json(result.into()));
+                        return Ok(Json(SearchPayload::Single(result.into())));
                     }
                     #[cfg(not(feature = "regions"))]
                     unreachable!("regional availability is checked before reading uploads");
                 }
             };
+            if let Some(combination) = options.combine {
+                let result = index
+                    .search_multiple_image_bytes(
+                        &images,
+                        &options.collection,
+                        options.limit,
+                        intent,
+                        combination,
+                    )
+                    .map_err(ApiError::index)?;
+                return Ok(Json(SearchPayload::Multiple(result.into())));
+            }
             let result = index
-                .search_image_bytes(&image, &options.collection, options.limit, intent)
+                .search_image_bytes(&images[0], &options.collection, options.limit, intent)
                 .map_err(ApiError::index)?;
-            Ok(Json(result.into()))
+            Ok(Json(SearchPayload::Single(result.into())))
         })
         .await
 }
 
-async fn read_image(mut multipart: Multipart) -> Result<Bytes, ApiError> {
-    let Some(field) = multipart.next_field().await.map_err(multipart_error)? else {
-        return Err(invalid_upload());
+async fn read_images(mut multipart: Multipart, multiple: bool) -> Result<Vec<Bytes>, ApiError> {
+    let accepted = if multiple {
+        2..=MAX_QUERY_IMAGES
+    } else {
+        1..=1
     };
-    if field.name() != Some("image") {
-        return Err(invalid_upload());
-    }
-    let image = field.bytes().await.map_err(multipart_error)?;
-    if image.len() > MAX_UPLOAD_BYTES {
-        return Err(payload_too_large());
-    }
-    if image.is_empty()
-        || multipart
-            .next_field()
-            .await
-            .map_err(multipart_error)?
-            .is_some()
+    let mut images = Vec::new();
+    let mut total = 0;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| multipart_error(error, multiple))?
     {
-        return Err(invalid_upload());
+        if field.name() != Some("image") || images.len() == *accepted.end() {
+            return Err(invalid_upload(multiple));
+        }
+        let image = field
+            .bytes()
+            .await
+            .map_err(|error| multipart_error(error, multiple))?;
+        if image.is_empty() {
+            return Err(invalid_upload(multiple));
+        }
+        total += image.len();
+        if total > MAX_UPLOAD_BYTES {
+            return Err(payload_too_large());
+        }
+        images.push(image);
     }
-    Ok(image)
+    if !accepted.contains(&images.len()) {
+        return Err(invalid_upload(multiple));
+    }
+    Ok(images)
 }
 
-fn multipart_error(error: MultipartError) -> ApiError {
+fn multipart_error(error: MultipartError, multiple: bool) -> ApiError {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         payload_too_large()
     } else {
-        invalid_upload()
+        invalid_upload(multiple)
     }
 }
 
-fn invalid_upload() -> ApiError {
-    ApiError::new(
-        StatusCode::BAD_REQUEST,
-        "invalid_upload",
-        "Send one non-empty multipart field named image.",
-    )
+fn invalid_upload(multiple: bool) -> ApiError {
+    let message = if multiple {
+        "Send between two and eight non-empty multipart fields named image."
+    } else {
+        "Send one non-empty multipart field named image."
+    };
+    ApiError::new(StatusCode::BAD_REQUEST, "invalid_upload", message)
 }
 
 fn payload_too_large() -> ApiError {
     ApiError::new(
         StatusCode::PAYLOAD_TOO_LARGE,
         "upload_too_large",
-        "The maximum image upload size is 32 MiB.",
+        "The maximum total image upload size is 32 MiB.",
     )
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum SearchPayload {
+    Single(SearchResult),
+    Multiple(MultiSearchResult),
+}
+
+#[derive(Serialize)]
+pub(crate) struct MultiSearchResult {
+    schema_version: &'static str,
+    status: SearchStatus,
+    collection: String,
+    generation: i64,
+    intent: &'static str,
+    combination: QueryCombination,
+    query_count: usize,
+    groups: Vec<PublicAssetGroup>,
+    degraded_capabilities: Vec<&'static str>,
+    elapsed_ms: f64,
+}
+
+#[derive(Serialize)]
+struct PublicAssetGroup {
+    asset_id: String,
+    exact_queries: usize,
+    verification: &'static str,
+    evidence: Vec<PublicEvidence>,
+}
+
+#[derive(Serialize)]
+struct PublicEvidence {
+    query: usize,
+    rank: usize,
+    #[serde(flatten)]
+    hit: PublicHit,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "result")]
+enum PublicHit {
+    Exact(ExactResult),
+    CopyCandidate(CopyResult),
+}
+
+impl From<MultiImageSearch> for MultiSearchResult {
+    fn from(response: MultiImageSearch) -> Self {
+        Self {
+            schema_version: response.schema_version,
+            status: response.status,
+            collection: response.collection,
+            generation: response.generation,
+            intent: response.intent,
+            combination: response.combination,
+            query_count: response.query_count,
+            groups: response
+                .groups
+                .into_iter()
+                .map(|group| PublicAssetGroup {
+                    asset_id: group.asset_id,
+                    exact_queries: group.exact_queries,
+                    verification: group.verification,
+                    evidence: group
+                        .evidence
+                        .into_iter()
+                        .map(|evidence| PublicEvidence {
+                            query: evidence.query,
+                            rank: evidence.rank,
+                            hit: match evidence.hit {
+                                QueryHit::Exact(result) => PublicHit::Exact(result.into()),
+                                QueryHit::CopyCandidate(result) => {
+                                    PublicHit::CopyCandidate(result.into())
+                                }
+                            },
+                        })
+                        .collect(),
+                })
+                .collect(),
+            degraded_capabilities: response.degraded_capabilities,
+            elapsed_ms: response.elapsed_ms,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -234,32 +353,9 @@ impl From<SearchResponse> for SearchResult {
             matches: response
                 .matches
                 .into_iter()
-                .map(|result| ExactResult {
-                    asset_id: result.asset_id,
-                    match_type: result.match_type,
-                    width: result.width,
-                    height: result.height,
-                    confidence: result.confidence,
-                    occurrence_count: result.occurrence_count,
-                    occurrences: result
-                        .occurrences
-                        .into_iter()
-                        .map(PublicOccurrence::from)
-                        .collect(),
-                })
+                .map(ExactResult::from)
                 .collect(),
-            related: response
-                .related
-                .into_iter()
-                .map(|result| CopyResult {
-                    asset_id: result.asset_id,
-                    match_type: result.match_type,
-                    verification: result.verification,
-                    confidence: result.confidence,
-                    scores: result.scores,
-                    example_occurrence: result.example_occurrence.into(),
-                })
-                .collect(),
+            related: response.related.into_iter().map(CopyResult::from).collect(),
             #[cfg(feature = "regions")]
             regional: None,
             degraded_capabilities: response.degraded_capabilities,
@@ -316,6 +412,37 @@ impl From<openlens_core::RegionalSearch> for SearchResult {
             }),
             degraded_capabilities,
             elapsed_ms: response.elapsed_ms,
+        }
+    }
+}
+
+impl From<ExactMatch> for ExactResult {
+    fn from(result: ExactMatch) -> Self {
+        Self {
+            asset_id: result.asset_id,
+            match_type: result.match_type,
+            width: result.width,
+            height: result.height,
+            confidence: result.confidence,
+            occurrence_count: result.occurrence_count,
+            occurrences: result
+                .occurrences
+                .into_iter()
+                .map(PublicOccurrence::from)
+                .collect(),
+        }
+    }
+}
+
+impl From<CopyCandidate> for CopyResult {
+    fn from(result: CopyCandidate) -> Self {
+        Self {
+            asset_id: result.asset_id,
+            match_type: result.match_type,
+            verification: result.verification,
+            confidence: result.confidence,
+            scores: result.scores,
+            example_occurrence: result.example_occurrence.into(),
         }
     }
 }

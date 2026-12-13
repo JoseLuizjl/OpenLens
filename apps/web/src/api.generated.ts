@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Search a collection with an uploaded image */
+        /** Search a collection with one or more uploaded images */
         post: operations["searchImage"];
         delete?: never;
         options?: never;
@@ -180,6 +180,42 @@ export interface components {
             shortlist_truncated: boolean;
             matches: components["schemas"]["RegionalMatch"][];
         };
+        /** @enum {string} */
+        QueryCombination: "union" | "intersection";
+        MultiSearchResult: {
+            /** @constant */
+            schema_version: "1.0";
+            /** @enum {string} */
+            status: "match" | "no_match" | "partial";
+            collection: string;
+            generation: number;
+            /** @enum {string} */
+            intent: "exact" | "copy";
+            combination: components["schemas"]["QueryCombination"];
+            query_count: number;
+            groups: components["schemas"]["AssetGroup"][];
+            degraded_capabilities: string[];
+            elapsed_ms: number;
+        };
+        AssetGroup: {
+            asset_id: string;
+            exact_queries: number;
+            /** @enum {string} */
+            verification: "exact" | "unverified";
+            evidence: components["schemas"]["QueryEvidence"][];
+        };
+        QueryEvidence: {
+            query: number;
+            rank: number;
+        } & ({
+            /** @constant */
+            kind: "exact";
+            result: components["schemas"]["ExactMatch"];
+        } | {
+            /** @constant */
+            kind: "copy_candidate";
+            result: components["schemas"]["CopyCandidate"];
+        });
         SearchResult: {
             /** @constant */
             schema_version: "1.0";
@@ -260,7 +296,9 @@ export interface operations {
                         /** @constant */
                         schema_version: "1.0";
                         intents: components["schemas"]["Intent"][];
+                        /** @description Maximum combined size of query images in bytes */
                         max_upload_bytes: number;
+                        max_query_images: number;
                         network_acquisition: boolean;
                     };
                 };
@@ -324,6 +362,8 @@ export interface operations {
                 /** @description Partial search is available when advertised by the daemon capabilities. */
                 intent?: components["schemas"]["Intent"];
                 limit?: number;
+                /** @description Required for multiple images. Combine exact or copy evidence from any query or from every query. */
+                combine?: components["schemas"]["QueryCombination"];
             };
             header?: never;
             path?: never;
@@ -332,19 +372,19 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": {
-                    /** Format: binary */
-                    image: string;
+                    /** @description Send the image field once for a single query. Repeat it in query order for two to eight images when combine is set. */
+                    image: string | string[];
                 };
             };
         };
         responses: {
-            /** @description Identity matches, unverified copy candidates, or verified regional matches. */
+            /** @description Single-image findings or grouped evidence in query order. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SearchResult"];
+                    "application/json": components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"];
                 };
             };
             501: components["responses"]["Error"];

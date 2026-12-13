@@ -28,7 +28,9 @@ pub use hybrid::{
     CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
 };
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
-pub use multi_search::{AssetGroup, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit};
+pub use multi_search::{
+    AssetGroup, MAX_QUERY_IMAGES, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit,
+};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;
 pub use reconciliation::{ReconciliationReport, RemovedOccurrences};
