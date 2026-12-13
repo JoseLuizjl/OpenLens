@@ -48,7 +48,11 @@ export interface paths {
         /** List the local index collections */
         get: operations["listCollections"];
         put?: never;
-        post?: never;
+        /**
+         * Create a collection in the local index
+         * @description Requires the local origin. The JSON body may contain up to 1024 bytes.
+         */
+        post: operations["createCollection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -187,6 +191,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CollectionCreation: {
+            name: string;
+            /** @description Whether this request added the collection */
+            created: boolean;
+        };
         /** @enum {string} */
         Intent: "exact" | "copy" | "partial";
         /** @enum {string} */
@@ -409,6 +418,47 @@ export interface operations {
                     "application/json": string[];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The collection already exists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionCreation"];
+                };
+            };
+            /** @description The collection was created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionCreation"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            422: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
