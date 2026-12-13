@@ -42,9 +42,14 @@ fn cli_json(index: &Path, args: &[&str]) -> Value {
 }
 
 fn serve(index: &Path) -> (Daemon, SocketAddr) {
+    let unusable_temp = index.parent().unwrap().join("unusable-temp");
+    std::fs::write(&unusable_temp, b"regular file").unwrap();
     let mut daemon = Daemon(
         cli(index)
             .args(["serve", "--port", "0"])
+            .env("TEMP", &unusable_temp)
+            .env("TMP", &unusable_temp)
+            .env("TMPDIR", &unusable_temp)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()

@@ -22,7 +22,10 @@ pub use hybrid::{
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;
-pub use search::{CopyCandidate, ExactMatch, MatchType, Occurrence, SearchResponse, SearchStatus};
+pub use search::{
+    CopyCandidate, ExactMatch, ImageSearchIntent, MatchType, Occurrence, SearchResponse,
+    SearchStatus,
+};
 pub use vectors::{VectorBackend, VectorCandidate, VectorSearch, VectorSearchTiming};
 
 #[derive(Debug, thiserror::Error)]

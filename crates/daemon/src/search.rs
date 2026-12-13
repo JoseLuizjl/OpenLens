@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::time::Duration;
 
 use axum::Json;
@@ -7,7 +6,9 @@ use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Multipart, Query, State};
 use axum::http::StatusCode;
-use openlens_core::{BinaryDistances, MatchType, Occurrence, SearchResponse, SearchStatus};
+use openlens_core::{
+    BinaryDistances, ImageSearchIntent, MatchType, Occurrence, SearchResponse, SearchStatus,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::http_error::ApiError;
@@ -19,7 +20,7 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct SearchOptions {
     collection: String,
-    intent: Intent,
+    intent: ImageSearchIntent,
     limit: u32,
 }
 
@@ -27,17 +28,10 @@ impl Default for SearchOptions {
     fn default() -> Self {
         Self {
             collection: "default".into(),
-            intent: Intent::Exact,
+            intent: ImageSearchIntent::Exact,
             limit: 20,
         }
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Intent {
-    Exact,
-    Copy,
 }
 
 pub(crate) async fn search(
@@ -72,17 +66,9 @@ pub(crate) async fn search(
         })??;
     state
         .index(slot, move |index| {
-            let mut upload =
-                tempfile::NamedTempFile::new().map_err(|_| ApiError::index_unavailable())?;
-            upload
-                .write_all(&image)
-                .map_err(|_| ApiError::index_unavailable())?;
-            let upload = upload.into_temp_path();
-            let result = match options.intent {
-                Intent::Exact => index.search_exact(&upload, &options.collection, options.limit),
-                Intent::Copy => index.search_copy(&upload, &options.collection, options.limit),
-            }
-            .map_err(ApiError::index)?;
+            let result = index
+                .search_image_bytes(&image, &options.collection, options.limit, options.intent)
+                .map_err(ApiError::index)?;
             Ok(Json(result.into()))
         })
         .await

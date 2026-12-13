@@ -3,10 +3,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::index::{require_collection, schema_version};
-use crate::media::{FingerprintMode, Fingerprints, fingerprint_file};
+use crate::media::{FingerprintMode, Fingerprints, fingerprint_encoded, fingerprint_file};
 use crate::perceptual::{BinaryDistances, BinaryFingerprints};
 use crate::{Error, Index, Result};
 
@@ -67,6 +67,13 @@ pub struct CopyCandidate {
     pub example_occurrence: Occurrence,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSearchIntent {
+    Exact,
+    Copy,
+}
+
 impl Index {
     pub fn search_exact(
         &mut self,
@@ -86,6 +93,23 @@ impl Index {
         self.search(path, collection, limit, FingerprintMode::CopyQuery)
     }
 
+    pub fn search_image_bytes(
+        &mut self,
+        bytes: &[u8],
+        collection: &str,
+        limit: u32,
+        intent: ImageSearchIntent,
+    ) -> Result<SearchResponse> {
+        validate_occurrence_limit(limit)?;
+        let start = Instant::now();
+        let mode = match intent {
+            ImageSearchIntent::Exact => FingerprintMode::Exact,
+            ImageSearchIntent::Copy => FingerprintMode::CopyQuery,
+        };
+        let query = fingerprint_encoded(bytes, mode)?;
+        self.search_prepared(collection, limit, &query, start)
+    }
+
     fn search(
         &mut self,
         path: &Path,
@@ -96,8 +120,18 @@ impl Index {
         validate_occurrence_limit(limit)?;
         let start = Instant::now();
         let query = fingerprint_file(path, mode)?;
+        self.search_prepared(collection, limit, &query, start)
+    }
+
+    fn search_prepared(
+        &mut self,
+        collection: &str,
+        limit: u32,
+        query: &Fingerprints,
+        start: Instant,
+    ) -> Result<SearchResponse> {
         let snapshot = self.connection.transaction()?;
-        let result = search_fingerprints(&snapshot, collection, limit, &query, start)?;
+        let result = search_fingerprints(&snapshot, collection, limit, query, start)?;
         snapshot.commit()?;
         Ok(result)
     }
