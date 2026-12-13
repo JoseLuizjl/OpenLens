@@ -108,6 +108,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SearchResult" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/assets/{id}/preview:
+    get:
+      operationId: assetPreview
+      summary: Render an indexed asset preview
+      description: Returns a PNG bounded to 512 pixels per side. The source must match an indexed occurrence in the requested collection.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Fa-f0-9]{64}$'
+        - name: collection
+          in: query
+          schema:
+            type: string
+            default: default
+      responses:
+        "200":
+          description: Re-encoded PNG preview.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
 components:
   responses:
     Error:

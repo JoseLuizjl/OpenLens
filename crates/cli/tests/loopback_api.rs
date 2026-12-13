@@ -122,6 +122,63 @@ fn json(body: &[u8]) -> Value {
 }
 
 #[test]
+fn preview_uses_a_digest_checked_source_in_the_requested_collection() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let primary = temp.path().join("a-source.png");
+    let duplicate = temp.path().join("b-source.png");
+    let image = RgbImage::from_pixel(768, 384, Rgb([16, 100, 180]));
+    image.save(&primary).unwrap();
+    let mut encoded = std::fs::read(&primary).unwrap();
+    // Insert a valid PNG comment after IHDR so the preview can prove it drops metadata.
+    let comment = b"\0\0\0\x1ctEXtComment\0fixture-private-text\xf4\x37\x35\x0a";
+    encoded.splice(33..33, comment.iter().copied());
+    std::fs::write(&primary, &encoded).unwrap();
+    std::fs::write(&duplicate, encoded).unwrap();
+
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    cli_json(&index, &["index", "add", primary.to_str().unwrap()]);
+    cli_json(&index, &["index", "add", duplicate.to_str().unwrap()]);
+    let result = cli_json(&index, &["search", primary.to_str().unwrap()]);
+    let id = result["matches"][0]["asset_id"].as_str().unwrap();
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let path = format!("/v1/assets/{id}/preview");
+    let get = |path: &str| request(address, &host, "GET", path, "", b"");
+
+    let (status, png) = get(&path);
+    assert_eq!(status, 200);
+    let preview = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(preview.dimensions(), (512, 256));
+    assert_eq!(preview.get_pixel(256, 128).0, [16, 100, 180, 255]);
+    assert!(
+        !png.windows(b"fixture-private-text".len())
+            .any(|part| part == b"fixture-private-text")
+    );
+    let (status, error) = get(&format!("{path}?collection=private"));
+    assert_eq!(status, 404);
+    assert_eq!(json(&error)["error"]["code"], "asset_not_found");
+
+    let replacement = RgbImage::from_pixel(768, 384, Rgb([210, 70, 16]));
+    replacement.save(&primary).unwrap();
+    let (status, fallback) = get(&path);
+    assert_eq!(status, 200);
+    assert_eq!(fallback, png);
+
+    replacement.save(&duplicate).unwrap();
+    let (status, error) = get(&path);
+    assert_eq!(status, 410);
+    assert_eq!(json(&error)["error"]["code"], "preview_unavailable");
+    assert!(!String::from_utf8_lossy(&error).contains("source.png"));
+    let (status, error) = get("/v1/assets/invalid/preview");
+    assert_eq!(status, 400);
+    assert_eq!(json(&error)["error"]["code"], "invalid_preview_request");
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");
