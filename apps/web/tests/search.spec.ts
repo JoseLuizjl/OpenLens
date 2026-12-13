@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const source = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJUlEQVR4nGNwmJFCU8QwasGoBaMWjFowasGoBaMWjFrgMCQsAAAJsbQu8ZFS9QAAAABJRU5ErkJggg==",
@@ -16,11 +16,32 @@ const absent = Buffer.from(
   "base64",
 );
 
+async function texturePng(page: Page, seed: number): Promise<Buffer> {
+  const encoded = await page.evaluate((initialSeed) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 264;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("A canvas context is required for the test fixture.");
+    const pixels = context.createImageData(canvas.width, canvas.height);
+    let state = initialSeed;
+    for (let offset = 0; offset < pixels.data.length; offset += 4) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      pixels.data.set([state & 255, state & 255, state & 255, 255], offset);
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }, seed);
+  return Buffer.from(encoded, "base64");
+}
+
 test("searches the CLI index from the browser and reports an absent image", async ({ page }, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
-    throw new Error("Set OPENLENS_WEB_CLI to an OpenLens executable built with the daemon feature.");
+    throw new Error("Set OPENLENS_WEB_CLI to an OpenLens executable built with daemon and regions.");
   }
   const index = testInfo.outputPath("index");
   const original = testInfo.outputPath("source.png");
@@ -157,6 +178,55 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     await expect(comparison.getByText("The indexed preview is unavailable.")).toBeVisible();
     await expect(comparedQuery).toHaveJSProperty("naturalWidth", 32);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const regionalSource = testInfo.outputPath("regional-source.png");
+    await writeFile(regionalSource, await texturePng(page, 147));
+    cli(["index", "add", regionalSource, "--regions"]);
+    const regionalAsset = JSON.parse(cli(["search", regionalSource])).matches[0].asset_id;
+    const regionalChooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Replace image" }).click();
+    await (await regionalChooser).setFiles(regionalSource);
+    await page.getByRole("button", { name: "Crop image" }).click();
+    await page.getByLabel("Left (%)").fill("15");
+    await page.getByLabel("Top (%)").fill("14");
+    await page.getByLabel("Width (%)").fill("56");
+    await page.getByLabel("Height (%)").fill("61");
+    await page.getByRole("button", { name: "Apply crop" }).click();
+    await page.getByLabel("Find matching regions").check();
+    const regionalResponse = page.waitForResponse((response) => response.url().includes("intent=partial"));
+    await page.getByRole("button", { name: "Search images" }).click();
+    expect((await (await regionalResponse).json()).regional.matches[0].asset_id).toBe(regionalAsset);
+    await expect(page.getByText("1 verified region", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Compare with query" }).click();
+    await expect(comparison.getByText("Indexed image · verified region")).toBeVisible();
+    await expect(comparedQuery).toHaveJSProperty("naturalWidth", 180);
+    await expect(comparedQuery).toHaveJSProperty("naturalHeight", 162);
+    await expect(comparison.locator(".comparison-region")).toHaveCSS("clip-path", /^polygon\(/);
+    await page.screenshot({ path: testInfo.outputPath("regional.png"), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(comparison.locator(".comparison-region")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+    await collection.selectOption("private");
+    await page.getByRole("button", { name: "Search images" }).click();
+    await expect(page.getByText("Index regional features in private to search for matching regions.")).toBeVisible();
+    await collection.selectOption("default");
+    const unrelated = await texturePng(page, 771);
+    const unrelatedChooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Replace image" }).click();
+    await (await unrelatedChooser).setFiles({ name: "unrelated.png", mimeType: "image/png", buffer: unrelated });
+    const unrelatedResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/v1/search"
+        && url.searchParams.get("intent") === "partial"
+        && url.searchParams.get("collection") === "default";
+    });
+    await page.getByRole("button", { name: "Search images" }).click();
+    const rejected = await unrelatedResponse;
+    expect(rejected.ok()).toBe(true);
+    expect((await rejected.json()).regional).toMatchObject({ status: "no_verified_match", matches: [] });
+    await expect(page.getByText("No verified regions in default.")).toBeVisible();
   } finally {
     lines.close();
     daemon.kill();

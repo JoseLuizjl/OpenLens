@@ -4,6 +4,8 @@ export type Intent = components["schemas"]["Intent"];
 export type SearchResult = components["schemas"]["SearchResult"];
 export type ExactMatch = components["schemas"]["ExactMatch"];
 export type CopyCandidate = components["schemas"]["CopyCandidate"];
+export type RegionalMatch = components["schemas"]["RegionalMatch"];
+export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
 
 type Routes = paths;
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];

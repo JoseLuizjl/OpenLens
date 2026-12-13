@@ -15,12 +15,25 @@ use crate::http_error::ApiError;
 use crate::{ApiState, MAX_UPLOAD_BYTES};
 
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const INTENTS: &[&str] = if cfg!(feature = "regions") {
+    &["exact", "copy", "partial"]
+} else {
+    &["exact", "copy"]
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchIntent {
+    Exact,
+    Copy,
+    Partial,
+}
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct SearchOptions {
     collection: String,
-    intent: ImageSearchIntent,
+    intent: SearchIntent,
     limit: u32,
 }
 
@@ -28,7 +41,7 @@ impl Default for SearchOptions {
     fn default() -> Self {
         Self {
             collection: "default".into(),
-            intent: ImageSearchIntent::Exact,
+            intent: SearchIntent::Exact,
             limit: 20,
         }
     }
@@ -43,7 +56,7 @@ pub(crate) async fn search(
         ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_options",
-            "Use intent exact or copy, a collection name, and a limit from 1 to 100.",
+            "Use intent exact, copy, or partial, a collection name, and a limit from 1 to 100.",
         )
     })?;
     if options.collection.len() > 64 || !(1..=100).contains(&options.limit) {
@@ -51,6 +64,13 @@ pub(crate) async fn search(
             StatusCode::BAD_REQUEST,
             "invalid_options",
             "Use a collection name of at most 64 bytes and a limit from 1 to 100.",
+        ));
+    }
+    if matches!(options.intent, SearchIntent::Partial) && !cfg!(feature = "regions") {
+        return Err(ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "regional_search_unavailable",
+            "Partial search requires an OpenLens build with the regions feature.",
         ));
     }
     let multipart = multipart.map_err(|_| invalid_upload())?;
@@ -66,8 +86,23 @@ pub(crate) async fn search(
         })??;
     state
         .index(slot, move |index| {
+            let intent = match options.intent {
+                SearchIntent::Exact => ImageSearchIntent::Exact,
+                SearchIntent::Copy => ImageSearchIntent::Copy,
+                SearchIntent::Partial => {
+                    #[cfg(feature = "regions")]
+                    {
+                        let result = index
+                            .search_regions_bytes(&image, &options.collection, options.limit)
+                            .map_err(ApiError::index)?;
+                        return Ok(Json(result.into()));
+                    }
+                    #[cfg(not(feature = "regions"))]
+                    unreachable!("regional availability is checked before reading uploads");
+                }
+            };
             let result = index
-                .search_image_bytes(&image, &options.collection, options.limit, options.intent)
+                .search_image_bytes(&image, &options.collection, options.limit, intent)
                 .map_err(ApiError::index)?;
             Ok(Json(result.into()))
         })
@@ -130,6 +165,9 @@ pub(crate) struct SearchResult {
     intent: &'static str,
     matches: Vec<ExactResult>,
     related: Vec<CopyResult>,
+    #[cfg(feature = "regions")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    regional: Option<RegionalResult>,
     degraded_capabilities: Vec<&'static str>,
     elapsed_ms: f64,
 }
@@ -160,6 +198,29 @@ struct PublicOccurrence {
     display_name: Option<String>,
     observed_at: String,
     match_type: MatchType,
+}
+
+#[cfg(feature = "regions")]
+#[derive(Serialize)]
+struct RegionalResult {
+    status: &'static str,
+    query_keypoints: usize,
+    common_buckets_skipped: usize,
+    candidate_count: usize,
+    posting_budget_reached: bool,
+    shortlist_truncated: bool,
+    matches: Vec<RegionalMatchResult>,
+}
+
+#[cfg(feature = "regions")]
+#[derive(Serialize)]
+struct RegionalMatchResult {
+    asset_id: String,
+    display_name: Option<String>,
+    matching_buckets: u32,
+    verification: &'static str,
+    confidence: Option<f64>,
+    alignment: openlens_core::RegionalAlignment,
 }
 
 impl From<SearchResponse> for SearchResult {
@@ -199,7 +260,61 @@ impl From<SearchResponse> for SearchResult {
                     example_occurrence: result.example_occurrence.into(),
                 })
                 .collect(),
+            #[cfg(feature = "regions")]
+            regional: None,
             degraded_capabilities: response.degraded_capabilities,
+            elapsed_ms: response.elapsed_ms,
+        }
+    }
+}
+
+#[cfg(feature = "regions")]
+impl From<openlens_core::RegionalSearch> for SearchResult {
+    fn from(response: openlens_core::RegionalSearch) -> Self {
+        let mut degraded_capabilities = Vec::new();
+        let status = match response.status {
+            "matches" => SearchStatus::Match,
+            "regional_index_missing" => {
+                degraded_capabilities.push("regional_index_missing");
+                SearchStatus::Partial
+            }
+            _ => SearchStatus::NoMatch,
+        };
+        if response.posting_budget_reached {
+            degraded_capabilities.push("regional_posting_budget");
+        }
+        if response.shortlist_truncated {
+            degraded_capabilities.push("regional_shortlist_limit");
+        }
+        Self {
+            schema_version: response.schema_version,
+            status,
+            collection: response.collection,
+            generation: response.generation,
+            intent: "partial",
+            matches: Vec::new(),
+            related: Vec::new(),
+            regional: Some(RegionalResult {
+                status: response.status,
+                query_keypoints: response.query_keypoints,
+                common_buckets_skipped: response.common_buckets_skipped,
+                candidate_count: response.candidate_count,
+                posting_budget_reached: response.posting_budget_reached,
+                shortlist_truncated: response.shortlist_truncated,
+                matches: response
+                    .matches
+                    .into_iter()
+                    .map(|result| RegionalMatchResult {
+                        asset_id: result.asset_id,
+                        display_name: display_name(&result.example_path),
+                        matching_buckets: result.matching_buckets,
+                        verification: result.verification,
+                        confidence: result.confidence,
+                        alignment: result.alignment,
+                    })
+                    .collect(),
+            }),
+            degraded_capabilities,
             elapsed_ms: response.elapsed_ms,
         }
     }
@@ -208,14 +323,16 @@ impl From<SearchResponse> for SearchResult {
 impl From<Occurrence> for PublicOccurrence {
     fn from(occurrence: Occurrence) -> Self {
         Self {
-            display_name: occurrence
-                .path
-                .rsplit(['/', '\\'])
-                .next()
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned),
+            display_name: display_name(&occurrence.path),
             observed_at: occurrence.observed_at,
             match_type: occurrence.match_type,
         }
     }
+}
+
+fn display_name(path: &str) -> Option<String> {
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }

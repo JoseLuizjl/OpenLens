@@ -179,6 +179,85 @@ fn preview_uses_a_digest_checked_source_in_the_requested_collection() {
 }
 
 #[test]
+#[cfg(feature = "regions")]
+fn partial_search_returns_scoped_alignment_from_uploaded_bytes() {
+    use image::{GrayImage, Luma, imageops};
+
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let source = temp.path().join("region-source.png");
+    let query = temp.path().join("crop.png");
+    let absent = temp.path().join("absent.png");
+    let texture = |mut state: u32| {
+        GrayImage::from_fn(320, 264, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            Luma([state as u8])
+        })
+    };
+    let pixels = texture(147);
+    pixels.save(&source).unwrap();
+    texture(771).save(&absent).unwrap();
+    imageops::crop_imm(&pixels, 48, 37, 180, 160)
+        .to_image()
+        .save(&query)
+        .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    cli_json(
+        &index,
+        &["index", "add", source.to_str().unwrap(), "--regions"],
+    );
+    let expected = cli_json(
+        &index,
+        &["search", query.to_str().unwrap(), "--intent", "partial"],
+    );
+
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let headers = format!(
+        "Origin: http://{host}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: multipart/form-data; boundary=openlens-boundary\r\n"
+    );
+    let post = |path, image: &Path| {
+        request(
+            address,
+            &host,
+            "POST",
+            path,
+            &headers,
+            &upload(&std::fs::read(image).unwrap()),
+        )
+    };
+    let (status, body) = post("/v1/search?intent=partial", &query);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let result = json(&body);
+    assert_eq!(result["status"], "match");
+    assert_eq!(result["intent"], "partial");
+    assert_eq!(result["generation"], expected["generation"]);
+    assert_eq!(result["matches"], serde_json::json!([]));
+    let region = &result["regional"]["matches"][0];
+    assert!(region.get("example_path").is_none());
+    assert_eq!(region["display_name"], "region-source.png");
+    assert_eq!(region["asset_id"], expected["matches"][0]["asset_id"]);
+    assert_eq!(region["alignment"], expected["matches"][0]["alignment"]);
+    assert_eq!(region["alignment"]["image_width"], 320);
+    assert_eq!(region["alignment"]["image_height"], 264);
+    assert_eq!(region["alignment"]["region_in"], "candidate");
+
+    let (status, body) = post("/v1/search?intent=partial", &absent);
+    assert_eq!(status, 200);
+    assert_eq!(json(&body)["regional"]["status"], "no_verified_match");
+    let (status, body) = post("/v1/search?intent=partial&collection=private", &query);
+    assert_eq!(status, 200);
+    let private = json(&body);
+    assert_eq!(private["status"], "partial");
+    assert_eq!(private["regional"]["status"], "regional_index_missing");
+    assert_eq!(private["regional"]["matches"], serde_json::json!([]));
+    assert_eq!(post("/v1/search?intent=partial&limit=101", &query).0, 400);
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");
@@ -218,6 +297,13 @@ fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let (status, body) = get("/v1/capabilities");
     assert_eq!(status, 200);
     assert_eq!(json(&body)["network_acquisition"], false);
+    assert_eq!(
+        json(&body)["intents"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("partial")),
+        cfg!(feature = "regions")
+    );
     let (status, body) = get("/v1/openapi.yaml");
     assert_eq!(status, 200);
     assert!(std::str::from_utf8(&body).unwrap().contains("/v1/search:"));
@@ -228,6 +314,11 @@ fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     );
     let post =
         |path, data: &[u8]| request(address, &authority, "POST", path, &headers, &upload(data));
+    if !cfg!(feature = "regions") {
+        let (status, body) = post("/v1/search?intent=partial", &image_bytes);
+        assert_eq!(status, 501);
+        assert_eq!(json(&body)["error"]["code"], "regional_search_unavailable");
+    }
     let (status, body) = post("/v1/search", &image_bytes);
     assert_eq!(status, 200);
     let result = json(&body);

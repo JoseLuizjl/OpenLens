@@ -140,6 +140,16 @@ p { margin: 0.5rem 0; }
 }
 .image-comparison img { object-fit: contain; }
 .image-comparison figure > p { display: grid; place-items: center; padding: 0.45rem; text-align: center; }
+.comparison-preview { position: relative; }
+.comparison-overlay { position: absolute; inset: 1px; pointer-events: none; }
+.comparison-region {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--accent);
+  opacity: 0.45;
+}
 .occurrences { margin: 0.6rem 0; padding-left: 1.25rem; }
 .occurrences time { display: block; overflow-wrap: anywhere; }
 .notes { margin: 0.5rem 0 1rem; padding-left: 1.25rem; color: var(--muted); }
