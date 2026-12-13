@@ -7,6 +7,7 @@ mod index;
 #[cfg(feature = "onnx")]
 pub mod inference;
 mod jobs;
+pub mod manifest;
 mod media;
 pub mod models;
 mod multi_search;

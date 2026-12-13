@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CliError, Format, Intent};
 
-const MAX_LINE_BYTES: u64 = 64 * 1024;
+pub(crate) use openlens_core::manifest::{IngestItem, resolve_path};
+use openlens_core::manifest::{Record, read_row};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,72 +17,6 @@ pub(crate) struct SearchItem {
     pub collection: Option<String>,
     pub intent: Option<Intent>,
     pub limit: Option<u32>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct IngestItem {
-    pub path: PathBuf,
-    pub collection: Option<String>,
-    pub recursive: Option<bool>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Record<T> {
-    line: u64,
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result: Option<T>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-impl<T> Record<T> {
-    pub(crate) fn from_result(line: u64, result: Result<(T, bool), String>) -> Self {
-        match result {
-            Ok((result, partial)) => Self {
-                line,
-                status: if partial { "partial" } else { "ok" },
-                result: Some(result),
-                error: None,
-            },
-            Err(error) => Self {
-                line,
-                status: "error",
-                result: None,
-                error: Some(error),
-            },
-        }
-    }
-
-    pub(crate) fn failed(&self) -> bool {
-        self.status != "ok"
-    }
-}
-
-pub(crate) fn read_row<I: DeserializeOwned>(
-    reader: &mut impl BufRead,
-    buffer: &mut Vec<u8>,
-) -> io::Result<Option<Result<I, String>>> {
-    buffer.clear();
-    let bytes = reader
-        .by_ref()
-        .take(MAX_LINE_BYTES + 1)
-        .read_until(b'\n', buffer)?;
-    if bytes == 0 {
-        return Ok(None);
-    }
-    if bytes as u64 > MAX_LINE_BYTES {
-        if buffer.last() != Some(&b'\n') {
-            reader.skip_until(b'\n')?;
-        }
-        return Ok(Some(Err(format!(
-            "manifest row exceeds {MAX_LINE_BYTES} bytes"
-        ))));
-    }
-    Ok(Some(
-        serde_json::from_slice(buffer).map_err(|error| format!("invalid manifest row: {error}")),
-    ))
 }
 
 pub(crate) fn cancellation_requested(cancel_file: Option<&Path>) -> Result<bool, CliError> {
@@ -167,15 +102,6 @@ pub(crate) fn run<I: DeserializeOwned, O: Serialize>(
         return Ok(130);
     }
     Ok(u8::from(failed != 0) * 2)
-}
-
-pub(crate) fn resolve_path(base: &Path, path: &Path) -> openlens_core::Result<PathBuf> {
-    if path.as_os_str().is_empty() {
-        return Err(openlens_core::Error::InvalidInput(
-            "manifest paths must not be empty".into(),
-        ));
-    }
-    Ok(base.join(path))
 }
 
 pub(crate) fn batch_intent(intent: Intent) -> openlens_core::Result<Intent> {
