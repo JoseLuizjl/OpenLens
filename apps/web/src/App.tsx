@@ -7,6 +7,11 @@ import { Results } from "./Results";
 
 const FILE_TYPES = "image/jpeg,image/png,image/webp,image/gif";
 const DEFAULT_UPLOAD_LIMIT = 32 * 1024 * 1024;
+const INTENT_LABELS: Record<Intent, string> = {
+  exact: "Exact match",
+  copy: "Find copies",
+  partial: "Find matching regions",
+};
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The local index could not complete this request.";
@@ -242,7 +247,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
             <fieldset className="intent">
               <legend>Match type</legend>
               <div>
-                {(["exact", "copy"] as const).map((choice) => (
+                {(index?.capabilities.intents ?? ["exact", "copy"] as const).map((choice) => (
                   <label key={choice}>
                     <input
                       type="radio"
@@ -251,7 +256,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
                       checked={intent === choice}
                       onChange={() => { clearResult(); setIntent(choice); }}
                     />
-                    <span>{choice === "exact" ? "Exact match" : "Find copies"}</span>
+                    <span>{INTENT_LABELS[choice]}</span>
                   </label>
                 ))}
               </div>

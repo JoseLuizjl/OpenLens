@@ -213,7 +213,7 @@ async fn health(State(state): State<ApiState>) -> Result<Json<Health>, ApiError>
 #[derive(Serialize)]
 struct Capabilities {
     schema_version: &'static str,
-    intents: [&'static str; 2],
+    intents: &'static [&'static str],
     max_upload_bytes: usize,
     network_acquisition: bool,
 }
@@ -221,7 +221,7 @@ struct Capabilities {
 async fn capabilities() -> Json<Capabilities> {
     Json(Capabilities {
         schema_version: "1.0",
-        intents: ["exact", "copy"],
+        intents: search::INTENTS,
         max_upload_bytes: MAX_UPLOAD_BYTES,
         network_acquisition: false,
     })

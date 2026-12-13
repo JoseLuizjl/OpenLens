@@ -26,6 +26,8 @@ pub enum RegionIn {
 #[derive(Serialize)]
 pub struct RegionalAlignment {
     pub region_in: RegionIn,
+    pub image_width: u32,
+    pub image_height: u32,
     pub polygon: [[f64; 2]; 4],
     pub tentative_matches: usize,
     pub inliers: usize,
@@ -198,6 +200,8 @@ fn fit(
     }
     Ok(Some(RegionalAlignment {
         region_in,
+        image_width: destination.width,
+        image_height: destination.height,
         polygon,
         tentative_matches: from.len(),
         inliers: fit.inlier_count,

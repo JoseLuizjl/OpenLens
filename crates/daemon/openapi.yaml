@@ -83,6 +83,7 @@ paths:
           schema: { type: string, default: default }
         - in: query
           name: intent
+          description: Partial search is available when advertised by the daemon capabilities.
           schema:
             $ref: "#/components/schemas/Intent"
             default: exact
@@ -103,10 +104,11 @@ paths:
                   format: binary
       responses:
         "200":
-          description: Identity matches and unverified copy candidates.
+          description: Identity matches, unverified copy candidates, or verified regional matches.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SearchResult" }
+        "501": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /v1/assets/{id}/preview:
     get:
@@ -155,7 +157,7 @@ components:
   schemas:
     Intent:
       type: string
-      enum: [exact, copy]
+      enum: [exact, copy, partial]
     MatchType:
       type: string
       enum: [exact_bytes, exact_pixels, copy_candidate]
@@ -196,6 +198,54 @@ components:
             phash_hamming: { type: integer, minimum: 0, maximum: 64 }
             dhash_hamming: { type: integer, minimum: 0, maximum: 64 }
         example_occurrence: { $ref: "#/components/schemas/Occurrence" }
+    RegionalAlignment:
+      type: object
+      required: [region_in, image_width, image_height, polygon, tentative_matches, inliers, inlier_ratio, source_coverage, reprojection_rmse_px]
+      properties:
+        region_in: { type: string, enum: [candidate, query] }
+        image_width: { type: integer, minimum: 1 }
+        image_height: { type: integer, minimum: 1 }
+        polygon:
+          description: Four vertices in original pixels of the indicated image.
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            prefixItems: [{ type: number }, { type: number }]
+            items: false
+        tentative_matches: { type: integer, minimum: 0 }
+        inliers: { type: integer, minimum: 0 }
+        inlier_ratio: { type: number, minimum: 0, maximum: 1 }
+        source_coverage: { type: number, minimum: 0, maximum: 1 }
+        reprojection_rmse_px: { type: number, minimum: 0 }
+    RegionalMatch:
+      type: object
+      required: [asset_id, display_name, matching_buckets, verification, confidence, alignment]
+      properties:
+        asset_id: { type: string }
+        display_name: { type: [string, "null"] }
+        matching_buckets: { type: integer, minimum: 0 }
+        verification: { const: geometric }
+        confidence: { type: [number, "null"] }
+        alignment: { $ref: "#/components/schemas/RegionalAlignment" }
+    RegionalResult:
+      type: object
+      required: [status, query_keypoints, common_buckets_skipped, candidate_count, posting_budget_reached, shortlist_truncated, matches]
+      properties:
+        status:
+          type: string
+          enum: [matches, regional_index_missing, insufficient_detail, no_verified_match]
+        query_keypoints: { type: integer, minimum: 0 }
+        common_buckets_skipped: { type: integer, minimum: 0 }
+        candidate_count: { type: integer, minimum: 0 }
+        posting_budget_reached: { type: boolean }
+        shortlist_truncated: { type: boolean }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/RegionalMatch" }
     SearchResult:
       type: object
       required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]
@@ -211,6 +261,7 @@ components:
         related:
           type: array
           items: { $ref: "#/components/schemas/CopyCandidate" }
+        regional: { $ref: "#/components/schemas/RegionalResult" }
         degraded_capabilities:
           type: array
           items: { type: string }

@@ -17,8 +17,13 @@ accepts a dragged rectangle or numeric bounds. Exact results show the matched
 occurrences. Copy candidates show their individual Hamming distances and
 verification status.
 
+Build with `--features daemon,regions` and ingest with `openlens index add --regions`
+to use **Find matching regions**. The results show each verified crop or collage
+region and its alignment error.
+
 Select **Compare with query** to display the submitted image beside the indexed
-preview. A cropped search shows the cropped query. When a source file has moved
+preview. A regional comparison highlights the verified polygon. A cropped
+search shows the cropped query. When a source file has moved
 or changed, the comparison shows that the indexed preview is unavailable.
 
 ## Verification
@@ -36,7 +41,7 @@ Playwright starts the daemon and creates a temporary CLI index. On Windows,
 use an installed Microsoft Edge with these commands from the repository root.
 
 ```powershell
-cargo build --locked -p openlens --features daemon
+cargo build --locked -p openlens --features daemon,regions
 $env:OPENLENS_WEB_CLI = (Resolve-Path 'target/debug/openlens.exe').Path
 $env:OPENLENS_BROWSER_CHANNEL = 'msedge'
 npm --prefix apps/web test

@@ -114,7 +114,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        Intent: "exact" | "copy";
+        Intent: "exact" | "copy" | "partial";
         /** @enum {string} */
         MatchType: "exact_bytes" | "exact_pixels" | "copy_candidate";
         Occurrence: {
@@ -145,6 +145,41 @@ export interface components {
             };
             example_occurrence: components["schemas"]["Occurrence"];
         };
+        RegionalAlignment: {
+            /** @enum {string} */
+            region_in: "candidate" | "query";
+            image_width: number;
+            image_height: number;
+            /** @description Four vertices in original pixels of the indicated image. */
+            polygon: [
+                number,
+                number
+            ][];
+            tentative_matches: number;
+            inliers: number;
+            inlier_ratio: number;
+            source_coverage: number;
+            reprojection_rmse_px: number;
+        };
+        RegionalMatch: {
+            asset_id: string;
+            display_name: string | null;
+            matching_buckets: number;
+            /** @constant */
+            verification: "geometric";
+            confidence: number | null;
+            alignment: components["schemas"]["RegionalAlignment"];
+        };
+        RegionalResult: {
+            /** @enum {string} */
+            status: "matches" | "regional_index_missing" | "insufficient_detail" | "no_verified_match";
+            query_keypoints: number;
+            common_buckets_skipped: number;
+            candidate_count: number;
+            posting_budget_reached: boolean;
+            shortlist_truncated: boolean;
+            matches: components["schemas"]["RegionalMatch"][];
+        };
         SearchResult: {
             /** @constant */
             schema_version: "1.0";
@@ -155,6 +190,7 @@ export interface components {
             intent: components["schemas"]["Intent"];
             matches: components["schemas"]["ExactMatch"][];
             related: components["schemas"]["CopyCandidate"][];
+            regional?: components["schemas"]["RegionalResult"];
             degraded_capabilities: string[];
             elapsed_ms: number;
         };
@@ -285,6 +321,7 @@ export interface operations {
         parameters: {
             query?: {
                 collection?: string;
+                /** @description Partial search is available when advertised by the daemon capabilities. */
                 intent?: components["schemas"]["Intent"];
                 limit?: number;
             };
@@ -301,7 +338,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Identity matches and unverified copy candidates. */
+            /** @description Identity matches, unverified copy candidates, or verified regional matches. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -310,6 +347,7 @@ export interface operations {
                     "application/json": components["schemas"]["SearchResult"];
                 };
             };
+            501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
