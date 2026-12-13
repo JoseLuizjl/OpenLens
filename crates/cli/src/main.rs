@@ -1,6 +1,7 @@
 mod batch;
 mod config;
 mod duplicates;
+mod jobs;
 mod models;
 
 use std::io::{self, Write};
@@ -64,6 +65,11 @@ enum Command {
     Duplicates {
         #[arg(long, default_value = "default")]
         collection: String,
+    },
+    /// Inspect, cancel, or resume persistent ingest jobs.
+    Jobs {
+        #[command(subcommand)]
+        command: jobs::JobCommand,
     },
     /// Manage local model artifacts.
     Models {
@@ -186,6 +192,9 @@ enum IndexCommand {
         /// Add paths from a local JSONL manifest.
         #[arg(long, conflicts_with_all = ["path", "model"])]
         manifest: Option<PathBuf>,
+        /// Retain the manifest and checkpoints for resume.
+        #[arg(long = "job", requires = "manifest")]
+        persistent_job: bool,
         /// Stop the manifest before the next row when this file exists.
         #[arg(long, requires = "manifest")]
         cancel_file: Option<PathBuf>,
@@ -383,6 +392,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             IndexCommand::Add {
                 path,
                 manifest,
+                persistent_job,
                 cancel_file,
                 collection,
                 recursive,
@@ -395,6 +405,17 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             } => {
                 if let Some(manifest) = manifest {
                     let mut index = Index::open(&directory)?;
+                    if persistent_job {
+                        let job = index.create_ingest_job(&manifest, &collection, recursive)?;
+                        return jobs::execute(
+                            &mut index,
+                            job.id,
+                            false,
+                            cancel_file.as_deref(),
+                            format,
+                            writer,
+                        );
+                    }
                     return batch::run(
                         &manifest,
                         cancel_file.as_deref(),
@@ -571,6 +592,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             let mut index = Index::open_read_only(&directory)?;
             duplicates::run(&mut index, &collection, writer, format)?;
         }
+        Command::Jobs { command } => return jobs::run(command, &directory, format, writer),
         Command::Models { command } => {
             models::run(command, &directory, cli.offline, writer, format)?
         }

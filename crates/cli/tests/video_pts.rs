@@ -139,7 +139,10 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     let backup = index.with_file_name("video-backup");
     let restored = index.with_file_name("restored-video-index");
     let exported = cli(&index, &["index", "export", backup.to_str().unwrap()]);
-    assert_eq!(exported["schema_version"], 6);
+    assert_eq!(
+        exported["schema_version"],
+        cli(&index, &["index", "stats"])["schema_version"]
+    );
     assert_eq!(
         cli(&restored, &["index", "import", backup.to_str().unwrap()]),
         exported

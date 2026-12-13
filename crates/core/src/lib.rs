@@ -6,6 +6,7 @@ mod hybrid;
 mod index;
 #[cfg(feature = "onnx")]
 pub mod inference;
+mod jobs;
 mod media;
 pub mod models;
 mod multi_search;
@@ -27,6 +28,7 @@ pub use hybrid::{
     CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
 };
 pub use index::{Index, IndexStats, IngestFailure, IngestReport};
+pub use jobs::{IngestJob, IngestJobInput, IngestJobSummary};
 pub use multi_search::{AssetGroup, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit};
 pub use perceptual::BinaryDistances;
 pub use preview::AssetPreview;

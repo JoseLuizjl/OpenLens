@@ -68,6 +68,23 @@ when the index first observed a member of the family. The report includes
 lossless re-encodings and reads one index generation without editing the files
 or the index.
 
+Use `--job` to retain a manifest and resume its ingestion after cancellation or
+an interruption. The job saves manifests up to 16 MiB and writes a checkpoint
+and a result record for each completed row.
+
+```sh
+openlens --index ./data --offline index add --manifest ./assets.jsonl --job --format jsonl
+openlens --index ./data --offline jobs list
+openlens --index ./data --offline jobs cancel 1
+openlens --index ./data --offline jobs resume 1 --format jsonl
+openlens --index ./data --offline jobs results 1 --format jsonl
+```
+
+Use the job ID reported by the ingest command. Cancellation takes effect before
+the next manifest row. Resume uses the submitted manifest and the original base
+directory. A row interrupted after ingest can run again against the existing
+indexed occurrences. Use `jobs results --after` to continue paging the results.
+
 `--intent copy` returns perceptual candidates in `related` with Hamming distances
 and an `unverified` label. Lower distances indicate closer fingerprints. Re-run
 `index add` on previously indexed paths to populate copy fingerprints when
