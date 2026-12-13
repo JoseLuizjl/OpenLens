@@ -121,6 +121,25 @@ p { margin: 0.5rem 0; }
 .result-list article p, .occurrences time { color: var(--muted); }
 .result-list details { font-size: 0.9rem; }
 .result-list summary { color: var(--accent); cursor: pointer; }
+.compare-button { margin-top: 0.65rem; }
+.image-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+.image-comparison figure { min-width: 0; margin: 0; }
+.image-comparison figcaption { margin-bottom: 0.3rem; color: var(--muted); font-size: 0.85rem; }
+.image-comparison img, .image-comparison figure > p {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.image-comparison img { object-fit: contain; }
+.image-comparison figure > p { display: grid; place-items: center; padding: 0.45rem; text-align: center; }
 .occurrences { margin: 0.6rem 0; padding-left: 1.25rem; }
 .occurrences time { display: block; overflow-wrap: anywhere; }
 .notes { margin: 0.5rem 0 1rem; padding-left: 1.25rem; color: var(--muted); }

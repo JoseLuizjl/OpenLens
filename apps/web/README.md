@@ -17,6 +17,10 @@ accepts a dragged rectangle or numeric bounds. Exact results show the matched
 occurrences. Copy candidates show their individual Hamming distances and
 verification status.
 
+Select **Compare with query** to display the submitted image beside the indexed
+preview. A cropped search shows the cropped query. When a source file has moved
+or changed, the comparison shows that the indexed preview is unavailable.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.
