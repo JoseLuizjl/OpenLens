@@ -38,3 +38,15 @@ Schema 5 records asset references and signature postings in SQLite. Each
 and working dimensions, and the point coordinates and little-endian descriptor
 words. `index verify` checks the segment checksum, dimensions, and recorded
 postings. Unreferenced files can remain pending compaction.
+
+Run the generated-corpus benchmark with a release build that enables `regions`.
+
+```sh
+cargo build --release --locked -p openlens --features regions
+python benchmarks/regional_smoke.py target/release/openlens --sweep
+```
+
+On Windows, pass `target/release/openlens.exe`. The sweep reports rank-one
+recall and polygon intersection over union for each visible crop size. The
+smoke check still requires all eight standard crops and rejects any matches
+for the unrelated queries.
