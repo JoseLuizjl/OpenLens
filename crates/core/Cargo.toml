@@ -15,6 +15,7 @@ regions = ["dep:purevision-core", "dep:purevision-features"]
 
 [dependencies]
 blake3.workspace = true
+globset.workspace = true
 image.workspace = true
 imghash.workspace = true
 ort = { workspace = true, optional = true }

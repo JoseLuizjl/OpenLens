@@ -14,6 +14,7 @@ axum = { version = "=0.8.9", default-features = false, features = ["http1", "jso
 blake3 = "1.8"
 clap = { version = "4.5", features = ["derive"] }
 directories = "6"
+globset = "0.4.22"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 imghash = "=2.0.0"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-24"] }
