@@ -109,7 +109,7 @@ enum Command {
         /// Maximum matching occurrences or candidates to return.
         #[arg(long, default_value_t = 20)]
         limit: u32,
-        /// Select the vector backend for vector or model-assisted copy search.
+        /// Select the backend for model-assisted retrieval.
         #[arg(long, value_enum)]
         backend: Option<VectorSearchBackend>,
         #[command(flatten)]
@@ -124,6 +124,10 @@ enum Intent {
     Copy,
     Partial,
     Vector,
+    /// Rank candidates using an installed instance encoder.
+    Instance,
+    /// Rank related images using an installed semantic encoder.
+    Similar,
     Movie,
 }
 
@@ -707,7 +711,11 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         let result = match batch::batch_intent(item.intent.unwrap_or(intent))? {
                             Intent::Exact => index.search_exact(&path, collection, limit)?,
                             Intent::Copy => index.search_copy(&path, collection, limit)?,
-                            Intent::Vector | Intent::Partial | Intent::Movie => {
+                            Intent::Vector
+                            | Intent::Instance
+                            | Intent::Similar
+                            | Intent::Partial
+                            | Intent::Movie => {
                                 unreachable!("unsupported batch intent")
                             }
                         };
@@ -762,7 +770,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             if matches!(intent, Intent::Partial) {
                 if backend.is_some() || encoder.model.is_some() {
                     return Err(CliError::Configuration(
-                        "use --intent vector or --intent copy with --model for encoder-backed search".into(),
+                        "use vector, instance, similar, or copy intent for encoder-backed search"
+                            .into(),
                     ));
                 }
                 #[cfg(feature = "regions")]
@@ -808,10 +817,10 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 ));
             }
             let hybrid = matches!(intent, Intent::Copy) && encoder.model.is_some();
-            if matches!(intent, Intent::Vector) || hybrid {
+            if matches!(intent, Intent::Vector | Intent::Instance | Intent::Similar) || hybrid {
                 #[cfg(feature = "onnx")]
                 {
-                    use openlens_core::VectorBackend;
+                    use openlens_core::{VectorBackend, VisualIntent};
 
                     let backend = match backend.unwrap_or(VectorSearchBackend::Exact) {
                         VectorSearchBackend::Exact => VectorBackend::Exact,
@@ -855,6 +864,26 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         })?;
                         return Ok(0);
                     }
+                    let visual = match intent {
+                        Intent::Instance => Some((VisualIntent::Instance, "instance candidates")),
+                        Intent::Similar => Some((VisualIntent::Similar, "related images")),
+                        _ => None,
+                    };
+                    if let Some((intent, label)) = visual {
+                        let result = index.search_visual(
+                            &image,
+                            &collection,
+                            limit,
+                            &mut model,
+                            backend,
+                            intent,
+                        )?;
+                        output(writer, format, &result, |out| {
+                            write_vector_candidates(out, &result.ranking, label)
+                        })?;
+                        return Ok(0);
+                    }
+
                     let result = index.search_vectors_with(
                         &image,
                         &collection,
@@ -863,21 +892,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                         backend,
                     )?;
                     output(writer, format, &result, |out| {
-                        writeln!(
-                            out,
-                            "{} vector candidates in {} ({} vectors scanned)",
-                            result.candidates.len(),
-                            result.collection,
-                            result.vectors_scanned
-                        )?;
-                        for candidate in &result.candidates {
-                            writeln!(
-                                out,
-                                "  {:.6}  {} (unverified)",
-                                candidate.score, candidate.example_path
-                            )?;
-                        }
-                        Ok(())
+                        write_vector_candidates(out, &result, "vector candidates")
                     })?;
                     return Ok(0);
                 }
@@ -888,12 +903,12 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             }
             if backend.is_some() {
                 return Err(CliError::Configuration(
-                    "use --intent vector, or --intent copy with --model, with --backend".into(),
+                    "select vector, instance, similar, or copy intent with --model when using --backend".into(),
                 ));
             }
             if encoder.model.is_some() {
                 return Err(CliError::Configuration(
-                    "use --intent vector or --intent copy with --model".into(),
+                    "select vector, instance, similar, or copy intent when using --model".into(),
                 ));
             }
             let mut index = Index::open_read_only(&directory)?;
@@ -918,7 +933,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 Intent::Exact => index.search_exact(&image, &collection, limit)?,
                 Intent::Copy => index.search_copy(&image, &collection, limit)?,
                 Intent::Partial => unreachable!("partial search returns separately"),
-                Intent::Vector => unreachable!("vector search returns separately"),
+                Intent::Vector | Intent::Instance | Intent::Similar => {
+                    unreachable!("vector search returns separately")
+                }
                 Intent::Movie => unreachable!("movie search returns separately"),
             };
             output(writer, format, &result, |out| {
@@ -955,6 +972,29 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         }
     }
     Ok(0)
+}
+
+#[cfg(feature = "onnx")]
+fn write_vector_candidates(
+    out: &mut impl Write,
+    result: &openlens_core::VectorSearch,
+    label: &str,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{} {label} in {} ({} vectors scanned)",
+        result.candidates.len(),
+        result.collection,
+        result.vectors_scanned
+    )?;
+    for candidate in &result.candidates {
+        writeln!(
+            out,
+            "  {:.6}  {} (unverified)",
+            candidate.score, candidate.example_path
+        )?;
+    }
+    Ok(())
 }
 
 fn output<T: Serialize, W: Write>(

@@ -428,3 +428,164 @@ fn registered_graph_encodes_real_image_pixels() {
     assert_eq!(incompatible.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&incompatible.stderr).contains("graph tensor"));
 }
+
+#[test]
+#[ignore = "requires the local CPU library named by OPENLENS_TEST_ONNX_RUNTIME"]
+fn visual_intents_use_only_their_purpose_and_collection() {
+    let runtime = PathBuf::from(std::env::var_os("OPENLENS_TEST_ONNX_RUNTIME").unwrap());
+    let sandbox = tempfile::tempdir().unwrap();
+    let index = sandbox.path().join("index");
+    let artifact = sandbox.path().join("flatten.onnx");
+    let manifest = sandbox.path().join("model.json");
+    let first = sandbox.path().join("first.png");
+    let second = sandbox.path().join("second.png");
+    let private = sandbox.path().join("private.png");
+    fs::write(&artifact, GRAPH).unwrap();
+    RgbImage::from_pixel(32, 24, Rgb([200, 30, 12]))
+        .save(&first)
+        .unwrap();
+    RgbImage::from_pixel(32, 24, Rgb([16, 21, 218]))
+        .save(&second)
+        .unwrap();
+    RgbImage::from_pixel(32, 24, Rgb([33, 210, 51]))
+        .save(&private)
+        .unwrap();
+
+    let process = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&index)
+            .args(["--offline", "--format", "json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let cli = |args: &[&str]| {
+        let output = process(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let encoder = |revision: &str| {
+        vec![
+            "--model".to_owned(),
+            "fixture-flatten".to_owned(),
+            "--revision".to_owned(),
+            revision.to_owned(),
+            "--runtime".to_owned(),
+            runtime.to_str().unwrap().to_owned(),
+        ]
+    };
+    let model_command = |args: &[&str], revision: &str| {
+        let encoder_args = encoder(revision);
+        let mut full = args.to_vec();
+        full.extend(encoder_args.iter().map(String::as_str));
+        cli(&full)
+    };
+
+    cli(&["init"]);
+    cli(&["collection", "create", "private"]);
+    let mut metadata: Value = serde_json::from_str(MANIFEST).unwrap();
+    for purpose in ["semantic", "instance"] {
+        metadata["revision"] = json!(purpose);
+        metadata["representation"]["purpose"] = json!(purpose);
+        fs::write(&manifest, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        cli(&[
+            "models",
+            "install",
+            "--manifest",
+            manifest.to_str().unwrap(),
+            "--artifact",
+            artifact.to_str().unwrap(),
+        ]);
+    }
+    let first_path = first.to_str().unwrap();
+    let second_path = second.to_str().unwrap();
+    let private_path = private.to_str().unwrap();
+    for path in [first_path, second_path] {
+        model_command(&["index", "add", path], "semantic");
+    }
+    model_command(
+        &["index", "add", private_path, "--collection", "private"],
+        "instance",
+    );
+
+    let exact = cli(&["search", first_path]);
+    let asset = &exact["matches"][0]["asset_id"];
+    let similar = model_command(&["search", first_path, "--intent", "similar"], "semantic");
+    assert_eq!(similar["intent"], "similar");
+    assert_eq!(similar["match_type"], "semantic_similarity");
+    assert_eq!(similar["revision"], "semantic");
+    assert_eq!(similar["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(similar["candidates"][0]["asset_id"], *asset);
+    assert_eq!(similar["candidates"][0]["verification"], "unverified");
+    assert!(similar["candidates"][0]["confidence"].is_null());
+    let generic = model_command(&["search", first_path, "--intent", "vector"], "semantic");
+    assert_eq!(similar["candidates"], generic["candidates"]);
+    assert!(generic.get("match_type").is_none());
+
+    let instance = model_command(
+        &[
+            "search",
+            second_path,
+            "--intent",
+            "instance",
+            "--collection",
+            "private",
+        ],
+        "instance",
+    );
+    assert_eq!(instance["intent"], "instance");
+    assert_eq!(instance["match_type"], "instance_candidate");
+    assert_eq!(instance["revision"], "instance");
+    assert_eq!(instance["candidates"].as_array().unwrap().len(), 1);
+    let private_exact = cli(&["search", private_path, "--collection", "private"]);
+    assert_eq!(
+        instance["candidates"][0]["asset_id"],
+        private_exact["matches"][0]["asset_id"]
+    );
+    let outside = model_command(
+        &["search", private_path, "--intent", "instance"],
+        "instance",
+    );
+    assert_eq!(outside["status"], "no_candidates");
+
+    let wrong = encoder("instance");
+    let mut args = vec!["search", first_path, "--intent", "similar"];
+    args.extend(wrong.iter().map(String::as_str));
+    let rejected = process(&args);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("semantic representation purpose"));
+    assert!(
+        !process(&["search", first_path, "--intent", "instance"])
+            .status
+            .success()
+    );
+
+    if cfg!(feature = "ann") {
+        cli(&[
+            "index",
+            "build-ann",
+            "--model",
+            "fixture-flatten",
+            "--revision",
+            "semantic",
+        ]);
+        let ann = model_command(
+            &[
+                "search",
+                first_path,
+                "--intent",
+                "similar",
+                "--backend",
+                "ann",
+            ],
+            "semantic",
+        );
+        assert_eq!(ann["backend"], "ann");
+        assert_eq!(ann["candidates"], similar["candidates"]);
+    }
+}
