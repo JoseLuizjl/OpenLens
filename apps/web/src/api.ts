@@ -13,6 +13,8 @@ export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
 
 type Routes = paths;
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
+type CollectionInput = Routes["/v1/collections"]["post"]["requestBody"]["content"]["application/json"];
+type CollectionCreation = components["schemas"]["CollectionCreation"];
 type Capabilities = Routes["/v1/capabilities"]["get"]["responses"][200]["content"]["application/json"];
 type IndexStats = Routes["/v1/index/stats"]["get"]["responses"][200]["content"]["application/json"];
 
@@ -35,6 +37,16 @@ async function request<T>(path: string, options: RequestInit): Promise<T> {
     throw new Error("The local index could not complete this request.");
   }
   return response.json() as Promise<T>;
+}
+
+export function createCollection(name: string, signal: AbortSignal): Promise<CollectionCreation> {
+  const body: CollectionInput = { name };
+  return request<CollectionCreation>("/v1/collections", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
 }
 
 export async function readIndex(signal: AbortSignal): Promise<IndexDetails> {
