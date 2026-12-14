@@ -110,6 +110,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List model revisions in the local registry */
+        get: operations["listModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/index/stats": {
         parameters: {
             query?: never;
@@ -218,6 +235,21 @@ export interface components {
                 /** Format: date-time */
                 observed_at: string;
             }[];
+        };
+        LocalModel: {
+            id: string;
+            revision: string;
+            architecture: string;
+            license: string;
+            /** @enum {string} */
+            format: "onnx";
+            /** Format: int64 */
+            size_bytes: number;
+            /** @enum {string} */
+            artifact_state: "present" | "missing" | "size_mismatch" | "invalid_type";
+            providers: ("cpu" | "cuda" | "directml" | "coreml")[];
+            /** @enum {string|null} */
+            purpose: "copy" | "instance" | "semantic" | null;
         };
         /** @enum {string} */
         Intent: "exact" | "copy" | "partial";
@@ -512,6 +544,36 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listModels: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Cursor returned by the previous page. */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Model metadata and local artifact availability. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        models: components["schemas"]["LocalModel"][];
+                        next_after: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

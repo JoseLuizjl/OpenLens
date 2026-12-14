@@ -38,6 +38,12 @@ observation time. For later pages, pass `next_offset` as `offset` and reuse
 `generation` from the first response. Start again at offset zero after
 `409 index_generation_changed`.
 
+Use `GET /v1/models` to list installed model revisions and their recorded
+license, providers, purpose, and expected artifact size. A `present` artifact
+is a regular file with the expected size. Run `openlens models verify` to
+verify the digest. Continue a list with `after` set to the returned `next_after`
+value.
+
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
 generation, match classes, and distances as the offline CLI. Each occurrence

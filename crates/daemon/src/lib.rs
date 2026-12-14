@@ -2,6 +2,7 @@ mod asset_occurrences;
 mod http_error;
 mod ingest_resume;
 mod jobs;
+mod models;
 mod preview;
 mod search;
 mod static_site;
@@ -74,6 +75,7 @@ pub fn run(
             .route("/v1/health", get(health))
             .route("/v1/capabilities", get(capabilities))
             .route("/v1/collections", get(collections))
+            .route("/v1/models", get(models::list))
             .route("/v1/index/stats", get(index_stats))
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))

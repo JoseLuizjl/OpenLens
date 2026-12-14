@@ -39,6 +39,15 @@ pub enum ModelError {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactState {
+    Present,
+    Missing,
+    SizeMismatch,
+    InvalidType,
+}
+
 #[derive(Debug)]
 pub struct ModelRegistry {
     root: PathBuf,
@@ -133,6 +142,24 @@ impl ModelRegistry {
             Ok(()) => Ok(manifest),
             Err(_) if directory_exists(&revision_dir)? => self.verify_same_revision(manifest),
             Err(error) => Err(file_error(&revision_dir, error)),
+        }
+    }
+
+    /// Check the registered artifact's presence, type, and size without reading the model.
+    pub fn artifact_state(&self, manifest: &ModelManifest) -> Result<ArtifactState, ModelError> {
+        validate_component(&manifest.id)?;
+        validate_component(&manifest.revision)?;
+        let path = self
+            .revision_dir(&manifest.id, &manifest.revision)
+            .join(ARTIFACT_NAME);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => Ok(ArtifactState::InvalidType),
+            Ok(metadata) if metadata.len() != manifest.artifact.size_bytes => {
+                Ok(ArtifactState::SizeMismatch)
+            }
+            Ok(_) => Ok(ArtifactState::Present),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ArtifactState::Missing),
+            Err(error) => Err(file_error(&path, error)),
         }
     }
 
