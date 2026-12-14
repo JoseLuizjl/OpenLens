@@ -2,6 +2,7 @@ mod asset_occurrences;
 mod http_error;
 mod ingest_resume;
 mod jobs;
+mod movie_search;
 mod preview;
 mod search;
 mod search_jobs;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { readIndex, searchImage, searchImages, searchRegions } from "./api";
-import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchProgress, SearchResult } from "./api";
+import type { IndexDetails, Intent, MovieSearchResult, MultiSearchResult, QueryCombination, SearchProgress, SearchResult } from "./api";
 import { CollectionForm } from "./CollectionForm";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
@@ -13,7 +13,12 @@ const INTENT_LABELS: Record<Intent, string> = {
   exact: "Exact match",
   copy: "Find copies",
   partial: "Find matching regions",
+  movie: "Find video frame",
 };
+
+function supportsCombination(intent: Intent): intent is MultiSearchResult["intent"] {
+  return intent === "exact" || intent === "copy";
+}
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The local index could not complete this request.";
@@ -113,7 +118,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
   const [dragging, setDragging] = useState(false);
   const [intent, setIntent] = useState<Intent>("exact");
   const [limit, setLimit] = useState(20);
-  const [result, setResult] = useState<SearchResult | MultiSearchResult>();
+  const [result, setResult] = useState<SearchResult | MultiSearchResult | MovieSearchResult>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<SearchProgress>();
@@ -144,7 +149,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
     setFiles(next);
     setCrop(undefined);
     setEditingCrop(false);
-    if (next.length > 1 && intent === "partial") setIntent("exact");
+    if (next.length > 1 && !supportsCombination(intent)) setIntent("exact");
   }, [clearResult, intent]);
 
   const accept = useCallback((next: File[]) => {
@@ -196,7 +201,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
     setError(undefined);
     setResult(undefined);
     const search = multiple
-      ? searchImages(files, intent === "partial" ? "exact" : intent, collection, limit, combination, request.signal)
+      ? searchImages(files, supportsCombination(intent) ? intent : "exact", collection, limit, combination, request.signal)
       : intent === "partial"
         ? searchRegions(queryFile, collection, limit, request.signal, setProgress)
         : searchImage(queryFile, intent, collection, limit, request.signal);
@@ -310,7 +315,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
             <fieldset className="intent">
               <legend>Match type</legend>
               <div>
-                {(index?.capabilities.intents ?? ["exact", "copy"] as const).filter((choice) => !multiple || choice !== "partial").map((choice) => (
+                {(index?.capabilities.intents ?? ["exact", "copy"] as const).filter((choice) => !multiple || supportsCombination(choice)).map((choice) => (
                   <label key={choice}>
                     <input
                       type="radio"

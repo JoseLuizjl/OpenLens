@@ -1,10 +1,9 @@
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline";
+import { startTestDaemon } from "./daemon";
 import { expect, test, type Page } from "@playwright/test";
 
 const source = Buffer.from(
@@ -57,29 +56,9 @@ test("searches images, pages observations, and submits and resumes ingest", asyn
   cli(["index", "add", original]);
   const expected = JSON.parse(cli(["search", original])).matches[0].asset_id;
 
-  const daemon = spawn(executable, [...common, "serve", "--port", "0", "--web-dir", resolve("dist")], {
-    stdio: ["ignore", "ignore", "pipe"],
-    windowsHide: true,
-  });
-  const closed = once(daemon, "close");
-  const lines = createInterface({ input: daemon.stderr });
-  const address = new Promise<string>((resolveAddress, reject) => {
-    const timeout = setTimeout(() => reject(new Error("The local daemon did not print its address.")), 15000);
-    lines.on("line", (line) => {
-      const prefix = "OpenLens listening at ";
-      if (line.startsWith(prefix)) {
-        clearTimeout(timeout);
-        resolveAddress(line.slice(prefix.length));
-      }
-    });
-    daemon.once("error", (error) => { clearTimeout(timeout); reject(error); });
-    daemon.once("close", (code) => {
-      clearTimeout(timeout);
-      reject(new Error("The local daemon exited during startup with code " + code + "."));
-    });
-  });
+  const daemon = startTestDaemon(executable, common);
   try {
-    await page.goto(await address);
+    await page.goto(await daemon.address);
     await expect(page.getByRole("heading", { name: "Image search" })).toBeVisible();
     await expect(page.getByText("Local index ready")).toBeVisible();
 
@@ -415,8 +394,6 @@ test("searches images, pages observations, and submits and resumes ingest", asyn
     await expect(collection).toHaveValue("browser-photos");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {
-    lines.close();
-    daemon.kill();
-    await closed;
+    await daemon.stop();
   }
 });

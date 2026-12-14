@@ -4,6 +4,7 @@ import {
   assetPreviewUrl,
   type CopyCandidate,
   type ExactMatch,
+  type MovieSearchResult,
   type MultiSearchResult,
   type RegionalAlignment,
   type RegionalMatch,
@@ -12,7 +13,7 @@ import {
 } from "./api";
 
 interface ResultsProps {
-  result: SearchResult | MultiSearchResult | undefined;
+  result: SearchResult | MultiSearchResult | MovieSearchResult | undefined;
   busy: boolean;
   progress: SearchProgress | undefined;
   queryPreview: string | undefined;
@@ -20,7 +21,8 @@ interface ResultsProps {
 
 export function Results({ result, busy, progress, queryPreview }: ResultsProps) {
   const [selection, setSelection] = useState<{ result: SearchResult; assetId: string }>();
-  const single = result && "matches" in result ? result : undefined;
+  const movie = result?.intent === "movie" ? result : undefined;
+  const single = result && result.intent !== "movie" && "matches" in result ? result : undefined;
   const grouped = result && "groups" in result ? result : undefined;
   const regionalMatches = single?.regional?.matches ?? [];
 
@@ -55,12 +57,13 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
       {result && (
         <>
           <p className="result-status" role="status">{resultSummary(result)}</p>
-          {result.degraded_capabilities.length > 0 && (
+          {"degraded_capabilities" in result && result.degraded_capabilities.length > 0 && (
             <ul className="notes">
               {result.degraded_capabilities.map((reason) => <li key={reason}>{reason}</li>)}
             </ul>
           )}
           {grouped && grouped.groups.length > 0 && <GroupHits result={grouped} />}
+          {movie && movie.matches.length > 0 && <MovieHits result={movie} />}
           {single && single.matches.length > 0 && (
             <ul className="result-list" aria-label="Exact matches">
               {single.matches.map((match) => (
@@ -100,7 +103,12 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
   );
 }
 
-function resultSummary(result: SearchResult | MultiSearchResult) {
+function resultSummary(result: SearchResult | MultiSearchResult | MovieSearchResult) {
+  if (result.intent === "movie") {
+    const count = result.matches.length;
+    if (count === 0) return "No matching video frames in " + result.collection + ".";
+    return count + (count === 1 ? " matching video frame" : " matching video frames");
+  }
   if ("groups" in result) {
     const count = result.groups.length;
     if (count === 0) return "No grouped matches in " + result.collection + ".";
@@ -126,6 +134,36 @@ function resultSummary(result: SearchResult | MultiSearchResult) {
   return result.status === "partial"
     ? "Search completed with limited evidence."
     : "No matches in " + result.collection + ".";
+}
+
+function MovieHits({ result }: { result: MovieSearchResult }) {
+  return (
+    <ul className="result-list" aria-label="Matching video frames">
+      {result.matches.map((hit, position) => (
+        <li key={hit.video_id + "/" + hit.pts + "/" + position}>
+          <article>
+            <h3>{hit.title}</h3>
+            <p>{formatVideoTime(hit.timestamp_seconds)} · Exact decoded frame</p>
+            <details>
+              <summary>Frame timing</summary>
+              <dl className="distances">
+                <div><dt>Presentation timestamp</dt><dd>{hit.pts}</dd></div>
+                <div><dt>Time base</dt><dd>{hit.time_base_numerator}/{hit.time_base_denominator}</dd></div>
+              </dl>
+            </details>
+          </article>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function formatVideoTime(seconds: number) {
+  const milliseconds = Math.round(Math.abs(seconds) * 1000);
+  const wholeSeconds = Math.floor(milliseconds / 1000);
+  const parts = [Math.floor(wholeSeconds / 3600), Math.floor(wholeSeconds / 60) % 60, wholeSeconds % 60];
+  const time = parts.map((part) => String(part).padStart(2, "0")).join(":");
+  return (seconds < 0 ? "-" : "") + time + "." + String(milliseconds % 1000).padStart(3, "0");
 }
 
 function GroupHits({ result }: { result: MultiSearchResult }) {

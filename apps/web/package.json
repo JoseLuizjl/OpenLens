@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "build": "vite build",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:video": "playwright test --config playwright.video.config.ts"
   },
   "dependencies": {
     "react": "19.3.1",
