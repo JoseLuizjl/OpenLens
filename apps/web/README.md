@@ -38,6 +38,9 @@ cancellation or resume a stopped job from its last saved row.
 Open **Models** to inspect the local revisions, licenses, providers, and artifact
 availability. Use **Refresh models** after changing the registry through the CLI.
 
+Open **Collections** to create a new collection or choose one to search.
+The collection list refreshes after a successful creation.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.

@@ -261,6 +261,8 @@ enum IndexCommand {
     Stats,
     /// Check database integrity and references.
     Verify,
+    /// Update SQLite query planner statistics when needed.
+    Optimize,
     /// Export a verified snapshot to a new backup directory.
     Export { destination: PathBuf },
     /// Restore a verified backup into the directory selected by --index.
@@ -639,6 +641,15 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     format,
                     &serde_json::json!({"integrity": "ok"}),
                     |out| writeln!(out, "Index integrity check passed"),
+                )?;
+            }
+            IndexCommand::Optimize => {
+                Index::open(&directory)?.optimize()?;
+                output(
+                    writer,
+                    format,
+                    &serde_json::json!({"optimization": "complete"}),
+                    |out| writeln!(out, "SQLite query planner optimization complete"),
                 )?;
             }
             IndexCommand::Export { destination } => {

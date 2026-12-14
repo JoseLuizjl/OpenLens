@@ -226,3 +226,8 @@ p { margin: 0.5rem 0; }
 .model-details { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin: .75rem 0 0; }
 .model-details dt { color: var(--muted); font-size: .85rem; }
 .model-details dd { margin: .25rem 0 0; overflow-wrap: anywhere; }
+
+.collection-form { display: grid; gap: .5rem; margin: 1rem 0 1.5rem; }
+.collection-form p { margin: 0; }
+.collection-fields { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; }
+.collection-fields input { min-width: 0; flex: 1 1 12rem; max-width: 24rem; }

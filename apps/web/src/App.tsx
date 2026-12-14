@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { readIndex, searchImage, searchImages } from "./api";
 import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchResult } from "./api";
+import { CollectionForm } from "./CollectionForm";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
 import { Jobs } from "./Jobs";
@@ -79,6 +80,7 @@ export function App() {
                   <div><dt>Occurrences</dt><dd>{index.stats.occurrences.toLocaleString()}</dd></div>
                   <div><dt>Generation</dt><dd>{index.stats.generation.toLocaleString()}</dd></div>
                 </dl>
+                <CollectionForm onChange={() => setReload((value) => value + 1)} />
                 <ul className="collection-list">
                   {index.collections.map((name) => (
                     <li key={name}>
