@@ -12,6 +12,8 @@ export type RegionalMatch = components["schemas"]["RegionalMatch"];
 export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
 
 type Routes = paths;
+export type LocalModel = components["schemas"]["LocalModel"];
+export type ModelInventory = Routes["/v1/models"]["get"]["responses"][200]["content"]["application/json"];
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
 type Capabilities = Routes["/v1/capabilities"]["get"]["responses"][200]["content"]["application/json"];
 type IndexStats = Routes["/v1/index/stats"]["get"]["responses"][200]["content"]["application/json"];
@@ -71,6 +73,11 @@ export function searchImages(
   images.forEach((image) => body.append("image", image));
   const query = new URLSearchParams({ intent, collection, limit: String(limit), combine: combination });
   return request<MultiSearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
+
+export function readModelInventory(after: string | undefined, signal: AbortSignal): Promise<ModelInventory> {
+  const query = after ? "?" + new URLSearchParams({ after }).toString() : "";
+  return request<ModelInventory>("/v1/models" + query, { signal });
 }
 
 export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {

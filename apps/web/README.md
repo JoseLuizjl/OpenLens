@@ -35,6 +35,9 @@ Open **Jobs** to view manifest ingest progress and row failures. Submit a manife
 with `openlens index add --manifest FILE --job`. The browser can request
 cancellation or resume a stopped job from its last saved row.
 
+Open **Models** to inspect the local revisions, licenses, providers, and artifact
+availability. Use **Refresh models** after changing the registry through the CLI.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.

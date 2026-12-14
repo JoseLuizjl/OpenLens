@@ -5,6 +5,7 @@ import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchR
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
 import { Jobs } from "./Jobs";
+import { Models } from "./Models";
 
 const FILE_TYPES = "image/jpeg,image/png,image/webp,image/gif";
 const DEFAULT_UPLOAD_LIMIT = 32 * 1024 * 1024;
@@ -19,7 +20,7 @@ function describeError(error: unknown): string {
 }
 
 export function App() {
-  const [view, setView] = useState<"search" | "collections" | "jobs">("search");
+  const [view, setView] = useState<"search" | "collections" | "jobs" | "models">("search");
   const [reload, setReload] = useState(0);
   const [index, setIndex] = useState<IndexDetails>();
   const [indexError, setIndexError] = useState<string>();
@@ -46,6 +47,7 @@ export function App() {
           <button aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Search</button>
           <button aria-current={view === "collections" ? "page" : undefined} onClick={() => setView("collections")}>Collections</button>
           <button aria-current={view === "jobs" ? "page" : undefined} onClick={() => setView("jobs")}>Jobs</button>
+          <button aria-current={view === "models" ? "page" : undefined} onClick={() => setView("models")}>Models</button>
         </nav>
         <span className="index-status" role="status" data-ready={index !== undefined && indexError === undefined}>
           {indexError ? "Index unavailable" : index ? "Local index ready" : "Connecting"}
@@ -92,6 +94,7 @@ export function App() {
           </section>
         )}
         {view === "jobs" && <Jobs />}
+        {view === "models" && <Models />}
       </main>
     </div>
   );

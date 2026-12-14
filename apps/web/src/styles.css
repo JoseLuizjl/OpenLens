@@ -219,3 +219,10 @@ p { margin: 0.5rem 0; }
   .workspace { grid-template-columns: 1fr; }
   .results { min-height: 14rem; }
 }
+
+.model-list { list-style: none; margin: 1rem 0; padding: 0; }
+.model-list > li { padding: 1rem 0; border-top: 1px solid var(--line); }
+.model-list h2 { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; }
+.model-details { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin: .75rem 0 0; }
+.model-details dt { color: var(--muted); font-size: .85rem; }
+.model-details dd { margin: .25rem 0 0; overflow-wrap: anywhere; }

@@ -37,7 +37,7 @@ async function texturePng(page: Page, seed: number): Promise<Buffer> {
   return Buffer.from(encoded, "base64");
 }
 
-test("searches the CLI index and resumes a saved ingest job in the browser", async ({ page }, testInfo) => {
+test("searches the CLI index, resumes ingest, and inspects installed models", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
@@ -290,6 +290,22 @@ test("searches the CLI index and resumes a saved ingest job in the browser", asy
     ]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("jobs.png"), fullPage: true });
+
+    await page.getByRole("button", { name: "Models", exact: true }).click();
+    await expect(page.getByText("No local model artifacts installed.")).toBeVisible();
+    cli([
+      "models", "install",
+      "--manifest", resolve("../../fixtures/onnx/flatten.json"),
+      "--artifact", resolve("../../fixtures/onnx/flatten.onnx"),
+    ]);
+    await page.getByRole("button", { name: "Refresh models" }).click();
+    const installed = page.getByRole("article", { name: "fixture-flatten v1" });
+    await expect(installed.getByText("Artifact present", { exact: true })).toBeVisible();
+    await expect(installed.getByText("MIT", { exact: true })).toBeVisible();
+    await expect(installed.getByText("CPU", { exact: true })).toBeVisible();
+    await expect(installed.getByText("ONNX, 118 bytes", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("models.png"), fullPage: true });
   } finally {
     lines.close();
     daemon.kill();
