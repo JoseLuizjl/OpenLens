@@ -20,6 +20,14 @@ curl http://127.0.0.1:8080/v1/collections
 curl -F 'image=@query.png' 'http://127.0.0.1:8080/v1/search?intent=copy&collection=default&limit=10'
 ```
 
+To create a local collection, send a JSON name containing 1–64 ASCII letters,
+digits, hyphens, or underscores. The daemon returns `201` with `created: true`
+for a new name, or `200` with `created: false` for an existing one.
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"name":"photos"}' http://127.0.0.1:8080/v1/collections
+```
+
 For crop and collage queries, build with `--features daemon,regions` and index the
 collection with `openlens index add --regions`. Check that `/v1/capabilities`
 advertises `partial`, then submit the crop to the same search endpoint.

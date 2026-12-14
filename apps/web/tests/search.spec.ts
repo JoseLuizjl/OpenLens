@@ -37,7 +37,7 @@ async function texturePng(page: Page, seed: number): Promise<Buffer> {
   return Buffer.from(encoded, "base64");
 }
 
-test("searches the CLI index and resumes a saved ingest job in the browser", async ({ page }, testInfo) => {
+test("searches the CLI index, resumes ingest, and creates a collection", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
@@ -290,6 +290,26 @@ test("searches the CLI index and resumes a saved ingest job in the browser", asy
     ]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("jobs.png"), fullPage: true });
+
+    await page.getByRole("button", { name: "Collections", exact: true }).click();
+    const create = page.getByRole("button", { name: "Create collection" });
+    const name = page.getByLabel("Collection name", { exact: true });
+    await name.fill("invalid name");
+    await create.click();
+    await expect(page.getByRole("alert")).toHaveText("Use 1–64 ASCII letters, digits, hyphens, or underscores.");
+    await expect(name).toHaveValue("invalid name");
+
+    await name.fill("browser-photos");
+    const collectionResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/v1/collections" && response.request().method() === "POST");
+    await create.click();
+    expect((await collectionResponse).status()).toBe(201);
+    await expect(page.getByText("Created browser-photos.", { exact: true })).toBeVisible();
+    await expect(name).toHaveValue("");
+    const persisted = page.getByRole("listitem").filter({ hasText: "browser-photos" });
+    await persisted.getByRole("button", { name: "Search collection" }).click();
+    await expect(collection).toHaveValue("browser-photos");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {
     lines.close();
     daemon.kill();

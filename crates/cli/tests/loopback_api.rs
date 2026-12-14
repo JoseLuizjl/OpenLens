@@ -610,6 +610,71 @@ fn reads_and_cancels_persistent_jobs_over_loopback() {
 }
 
 #[test]
+fn creates_collections_through_the_loopback_api() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    cli_json(&index, &["init"]);
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let route = "/v1/collections";
+    let json_headers = "Content-Type: application/json\r\n";
+    let post = |headers: &str, body: &[u8]| request(address, &host, "POST", route, headers, body);
+
+    let initial_generation = cli_json(&index, &["index", "stats"])["generation"].clone();
+    let unsafe_origin = format!("{json_headers}Origin: https://example.invalid\r\n");
+    let (status, body) = post(&unsafe_origin, br#"{"name":"blocked"}"#);
+    assert_eq!(status, 403);
+    assert_eq!(json(&body)["error"]["code"], "forbidden_origin");
+
+    let (status, body) = post(json_headers, br#"{"name":7}"#);
+    assert_eq!(status, 400);
+    assert_eq!(json(&body)["error"]["code"], "invalid_collection_request");
+
+    let (status, body) = post("", br#"{"name":"blocked"}"#);
+    assert_eq!(status, 415);
+    assert_eq!(json(&body)["error"]["code"], "invalid_collection_request");
+
+    let oversized = format!("{{\"name\":\"{}\"}}", "x".repeat(1024));
+    let (status, body) = post(json_headers, oversized.as_bytes());
+    assert_eq!(status, 413);
+    assert_eq!(json(&body)["error"]["code"], "collection_request_too_large");
+
+    let (status, body) = post(json_headers, br#"{"name":"two words"}"#);
+    assert_eq!(status, 422);
+    assert_eq!(json(&body)["error"]["code"], "invalid_collection_name");
+    assert_eq!(
+        cli_json(&index, &["index", "stats"])["generation"],
+        initial_generation
+    );
+
+    let local = format!("{json_headers}Origin: http://{address}\r\n");
+    let name = br#"{"name":"photos-2026"}"#;
+    let (status, body) = post(&local, name);
+    assert_eq!(status, 201);
+    assert_eq!(
+        json(&body),
+        serde_json::json!({ "name": "photos-2026", "created": true })
+    );
+    let new_generation = cli_json(&index, &["index", "stats"])["generation"].clone();
+    assert_ne!(new_generation, initial_generation);
+
+    let (status, body) = post(&local, name);
+    assert_eq!(status, 200);
+    assert_eq!(
+        json(&body),
+        serde_json::json!({ "name": "photos-2026", "created": false })
+    );
+    assert_eq!(
+        cli_json(&index, &["index", "stats"])["generation"],
+        new_generation
+    );
+
+    let (status, body) = request(address, &host, "GET", route, "", &[]);
+    assert_eq!(status, 200);
+    assert_eq!(json(&body), serde_json::json!(["default", "photos-2026"]));
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

@@ -11,14 +11,15 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openlens_core::{Index, IndexStats};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use http_error::ApiError;
@@ -26,6 +27,7 @@ use http_error::ApiError;
 const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MULTIPART_BODY: usize = MAX_UPLOAD_BYTES + 64 * 1024;
 const ACTIVE_REQUESTS: usize = 2;
+const MAX_COLLECTION_BODY: usize = 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -73,7 +75,12 @@ pub fn run(
             .route("/assets/{name}", get(static_site::asset))
             .route("/v1/health", get(health))
             .route("/v1/capabilities", get(capabilities))
-            .route("/v1/collections", get(collections))
+            .route(
+                "/v1/collections",
+                get(collections)
+                    .post(create_collection)
+                    .layer(DefaultBodyLimit::max(MAX_COLLECTION_BODY)),
+            )
             .route("/v1/index/stats", get(index_stats))
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
@@ -252,6 +259,61 @@ async fn collections(State(state): State<ApiState>) -> Result<Json<Vec<String>>,
     state
         .index(state.reserve()?, |index| {
             index.collections().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionInput {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct CollectionCreation {
+    name: String,
+    created: bool,
+}
+
+async fn create_collection(
+    State(state): State<ApiState>,
+    input: Result<Json<CollectionInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<CollectionCreation>), ApiError> {
+    let Json(CollectionInput { name }) = input.map_err(|error| match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "collection_request_too_large",
+            "The collection request may contain up to 1024 bytes.",
+        ),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_collection_request",
+            "Send the collection name as an application/json body.",
+        ),
+        _ => ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_collection_request",
+            "Send a JSON object containing a collection name.",
+        ),
+    })?;
+    state
+        .index_with(state.reserve()?, Index::open, move |index| {
+            let created = index
+                .create_collection(&name)
+                .map_err(|error| match error {
+                    openlens_core::Error::InvalidInput(_) => ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid_collection_name",
+                        "Use 1–64 ASCII letters, digits, hyphens, or underscores.",
+                    ),
+                    error => ApiError::index(error),
+                })?;
+            let status = if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
+            Ok((status, Json(CollectionCreation { name, created })))
         })
         .await
 }

@@ -54,6 +54,37 @@ paths:
                 type: array
                 items: { type: string }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createCollection
+      summary: Create a collection in the local index
+      description: Requires the local origin. The JSON body may contain up to 1024 bytes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }
+      responses:
+        "200":
+          description: The collection already exists.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionCreation" }
+        "201":
+          description: The collection was created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionCreation" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/jobs:
     get:
       operationId: listIngestJobs
@@ -281,6 +312,12 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    CollectionCreation:
+      type: object
+      required: [name, created]
+      properties:
+        name: { type: string }
+        created: { type: boolean, description: Whether this request added the collection }
     AssetOccurrencePage:
       type: object
       required: [asset_id, collection, generation, occurrence_count, next_offset, occurrences]

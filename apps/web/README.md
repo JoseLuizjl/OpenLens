@@ -35,6 +35,9 @@ Open **Jobs** to view manifest ingest progress and row failures. Submit a manife
 with `openlens index add --manifest FILE --job`. The browser can request
 cancellation or resume a stopped job from its last saved row.
 
+Open **Collections** to create a new collection or choose one to search.
+The collection list refreshes after a successful creation.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.
