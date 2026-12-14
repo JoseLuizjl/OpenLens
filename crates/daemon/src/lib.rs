@@ -83,6 +83,11 @@ pub fn run(
             )
             .route("/v1/index/stats", get(index_stats))
             .route("/v1/index/verify", post(verify_index))
+            .route(
+                "/v1/ingest",
+                post(ingest_resume::submit)
+                    .layer(DefaultBodyLimit::max(ingest_resume::MAX_SUBMISSION_BODY)),
+            )
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
             .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
