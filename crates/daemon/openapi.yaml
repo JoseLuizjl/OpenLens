@@ -178,6 +178,10 @@ paths:
           name: combine
           description: Required for multiple images. Combine exact or copy evidence from any query or from every query.
           schema: { $ref: "#/components/schemas/QueryCombination" }
+        - in: query
+          name: async
+          description: Return a search job after reading the query upload.
+          schema: { type: boolean, default: false }
       requestBody:
         required: true
         content:
@@ -204,7 +208,68 @@ paths:
                 oneOf:
                   - { $ref: "#/components/schemas/SearchResult" }
                   - { $ref: "#/components/schemas/MultiSearchResult" }
+        "202":
+          description: An asynchronous search job accepted by the daemon.
+          headers:
+            Location:
+              description: Search job status URI.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status_url]
+                properties:
+                  id: { type: integer, minimum: 1 }
+                  status_url: { type: string, format: uri-reference }
         "501": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/search/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      operationId: searchJobStatus
+      summary: Read a search job's current state and result
+      responses:
+        "200":
+          description: Search job state. Result is available once the job finishes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchJob" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: cancelOrDeleteSearchJob
+      summary: Cancel a pending search or delete a retained terminal job
+      responses:
+        "204": { description: The search was cancelled or its retained state was removed. }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/search/{id}/events:
+    get:
+      operationId: searchJobEvents
+      summary: Stream search state transitions
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - in: header
+          name: Last-Event-ID
+          description: Replay state changes with IDs strictly greater than this value.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Each state event contains a numeric ID and the search job state as JSON. The stream ends after the terminal event.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /v1/assets/{id}/occurrences:
     get:
@@ -483,6 +548,23 @@ components:
         cancel_requested: { type: boolean }
         updated_at: { type: string, format: date-time }
 
+    SearchJob:
+      type: object
+      required: [id, state, result, error]
+      properties:
+        id: { type: integer, minimum: 1 }
+        state: { type: string, enum: [queued, running, finished, failed, cancelled] }
+        result:
+          oneOf:
+            - { $ref: "#/components/schemas/SearchResult" }
+            - { $ref: "#/components/schemas/MultiSearchResult" }
+            - { type: 'null' }
+        error:
+          type: [object, 'null']
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
     SearchResult:
       type: object
       required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]
