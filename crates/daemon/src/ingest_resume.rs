@@ -96,12 +96,13 @@ async fn start(state: ApiState, request: Start) -> Result<Response, ApiError> {
 fn run(
     directory: &LocalPath,
     request: Start,
-    _slot: OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
     notify: oneshot::Sender<Result<i64, ApiError>>,
 ) {
     let mut index = match Index::open(directory) {
         Ok(index) => index,
         Err(_) => {
+            drop(slot);
             let _ = notify.send(Err(ApiError::index_unavailable()));
             return;
         }
@@ -118,6 +119,7 @@ fn run(
                     Error::InvalidInput(_) | Error::Io { .. } => invalid_manifest(),
                     _ => ApiError::index_unavailable(),
                 };
+                drop(slot);
                 let _ = notify.send(Err(result));
                 return;
             }
@@ -127,6 +129,8 @@ fn run(
     let (worker, saved) = match begin(&mut index, id) {
         Ok(lease) => lease,
         Err(error) => {
+            // A rejected startup must release the worker before returning to the client.
+            drop(slot);
             if submitted {
                 // The durable job is available even if another process claimed it first.
                 let _ = notify.send(Ok(id));
