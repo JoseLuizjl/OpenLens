@@ -40,6 +40,12 @@ The response reports a verified polygon for each regional match. The
 `region_in` field identifies the image whose original pixel coordinates the
 polygon uses.
 
+Use `GET /v1/assets/{id}/occurrences?collection=photos&limit=20` for source
+observations of an indexed image. Each row contains a display name and
+observation time. For later pages, pass `next_offset` as `offset` and reuse
+`generation` from the first response. Start again at offset zero after
+`409 index_generation_changed`.
+
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
 generation, match classes, and distances as the offline CLI. Each occurrence

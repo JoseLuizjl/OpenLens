@@ -1,3 +1,4 @@
+mod asset_occurrences;
 mod http_error;
 mod ingest_resume;
 mod jobs;
@@ -84,6 +85,7 @@ pub fn run(
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
             .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
+            .route("/v1/assets/{id}/occurrences", get(asset_occurrences::list))
             .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
             .route("/v1/jobs/{id}/resume", post(ingest_resume::resume))

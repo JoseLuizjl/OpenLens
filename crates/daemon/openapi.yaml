@@ -206,6 +206,38 @@ paths:
                   - { $ref: "#/components/schemas/MultiSearchResult" }
         "501": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/assets/{id}/occurrences:
+    get:
+      operationId: assetOccurrences
+      summary: List indexed observations of an image in a collection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Fa-f0-9]{64}$' }
+        - name: collection
+          in: query
+          schema: { type: string, default: default }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: offset
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: generation
+          in: query
+          description: Pass the generation returned by the first page when requesting a nonzero offset.
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: A generation-checked page of redacted observations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssetOccurrencePage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/assets/{id}/preview:
     get:
       operationId: assetPreview
@@ -286,6 +318,23 @@ components:
       properties:
         name: { type: string }
         created: { type: boolean, description: Whether this request added the collection }
+    AssetOccurrencePage:
+      type: object
+      required: [asset_id, collection, generation, occurrence_count, next_offset, occurrences]
+      properties:
+        asset_id: { type: string }
+        collection: { type: string }
+        generation: { type: integer, format: int64 }
+        occurrence_count: { type: integer, format: int64 }
+        next_offset: { type: [integer, 'null'], format: int64 }
+        occurrences:
+          type: array
+          items:
+            type: object
+            required: [display_name, observed_at]
+            properties:
+              display_name: { type: [string, 'null'] }
+              observed_at: { type: string, format: date-time }
     Intent:
       type: string
       enum: [exact, copy, partial]
