@@ -130,6 +130,100 @@ fn json(body: &[u8]) -> Value {
 }
 
 #[test]
+fn runs_async_searches_and_replays_real_progress_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let source = temp.path().join("async-source.png");
+    RgbImage::from_pixel(32, 32, Rgb([180, 84, 27]))
+        .save(&source)
+        .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["index", "add", source.to_str().unwrap()]);
+    let expected = cli_json(&index, &["search", source.to_str().unwrap()]);
+    let (_daemon, address) = serve(&index);
+    let authority = address.to_string();
+    let headers = "Content-Type: multipart/form-data; boundary=openlens-boundary\r\n";
+    let call = |method: &str, route: &str, headers: &str, data: &[u8]| {
+        request(address, &authority, method, route, headers, data)
+    };
+
+    let bytes = std::fs::read(&source).unwrap();
+    let (status, body) = call("POST", "/v1/search?async=true", headers, &upload(&bytes));
+    assert_eq!(status, 202);
+    let accepted = json(&body);
+    let id = accepted["id"].as_u64().unwrap();
+    let status_url = format!("/v1/search/{id}");
+    assert_eq!(accepted["status_url"], status_url);
+    let events_url = format!("{status_url}/events");
+    let (status, body) = call("GET", &events_url, "", b"");
+    assert_eq!(status, 200);
+    let events = std::str::from_utf8(&body).unwrap();
+    let queued = events.find(r#""state":"queued""#).unwrap();
+    let running = events.find(r#""state":"running""#).unwrap();
+    let finished = events.find(r#""state":"finished""#).unwrap();
+    assert!(queued < running && running < finished);
+    let (status, body) = call("GET", &events_url, "Last-Event-ID: 2\r\n", b"");
+    assert_eq!(status, 200);
+    let replay = std::str::from_utf8(&body).unwrap();
+    assert!(!replay.contains(r#""state":"queued""#));
+    assert!(!replay.contains(r#""state":"running""#));
+    assert!(replay.contains(r#""state":"finished""#));
+    assert_eq!(
+        call("GET", &events_url, "Last-Event-ID: invalid\r\n", b"").0,
+        400
+    );
+
+    let (status, body) = call("GET", &status_url, "", b"");
+    assert_eq!(status, 200);
+    let reported = json(&body);
+    assert_eq!(reported["state"], "finished");
+    assert_eq!(reported["result"]["status"], "match");
+    assert_eq!(
+        reported["result"]["matches"][0]["asset_id"],
+        expected["matches"][0]["asset_id"]
+    );
+    assert!(reported["error"].is_null());
+    assert_eq!(
+        call(
+            "DELETE",
+            &status_url,
+            "Origin: https://example.invalid\r\n",
+            b""
+        )
+        .0,
+        403
+    );
+    assert_eq!(call("DELETE", &status_url, "", b"").0, 204);
+    assert_eq!(call("GET", &status_url, "", b"").0, 404);
+
+    let (status, body) = call(
+        "POST",
+        "/v1/search?async=true",
+        headers,
+        &upload(b"invalid image"),
+    );
+    assert_eq!(status, 202);
+    let failed = json(&body);
+    let failed_url = failed["status_url"].as_str().unwrap();
+    let (status, events) = call("GET", &format!("{failed_url}/events"), "", b"");
+    assert_eq!(status, 200);
+    assert!(
+        std::str::from_utf8(&events)
+            .unwrap()
+            .contains(r#""state":"failed""#)
+    );
+    let (status, body) = call("GET", failed_url, "", b"");
+    assert_eq!(status, 200);
+    let (sync_status, sync_body) = call("POST", "/v1/search", headers, &upload(b"invalid image"));
+    assert_eq!(sync_status, 422);
+    assert_eq!(json(&sync_body)["error"]["code"], "invalid_search");
+    let failed = json(&body);
+    assert_eq!(failed["state"], "failed");
+    assert!(failed["result"].is_null());
+    assert_eq!(failed["error"], json(&sync_body)["error"]);
+}
+
+#[test]
 fn lists_asset_occurrences_with_redacted_generation_checked_pages() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

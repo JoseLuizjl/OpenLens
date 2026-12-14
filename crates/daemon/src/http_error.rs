@@ -14,8 +14,8 @@ struct ErrorEnvelope {
     error: ErrorDetail,
 }
 
-#[derive(Serialize)]
-struct ErrorDetail {
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct ErrorDetail {
     code: &'static str,
     message: &'static str,
 }
@@ -26,6 +26,13 @@ impl ApiError {
             status,
             code,
             message,
+        }
+    }
+
+    pub(crate) fn detail(&self) -> ErrorDetail {
+        ErrorDetail {
+            code: self.code,
+            message: self.message,
         }
     }
 
@@ -94,10 +101,7 @@ impl IntoResponse for ApiError {
         (
             self.status,
             Json(ErrorEnvelope {
-                error: ErrorDetail {
-                    code: self.code,
-                    message: self.message,
-                },
+                error: self.detail(),
             }),
         )
             .into_response()

@@ -6,9 +6,11 @@ use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Multipart, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use openlens_core::{
-    BinaryDistances, CopyCandidate, ExactMatch, ImageSearchIntent, MAX_QUERY_IMAGES, MatchType,
-    MultiImageSearch, Occurrence, QueryCombination, QueryHit, SearchResponse, SearchStatus,
+    BinaryDistances, CopyCandidate, ExactMatch, ImageSearchIntent, Index, MAX_QUERY_IMAGES,
+    MatchType, MultiImageSearch, Occurrence, QueryCombination, QueryHit, SearchResponse,
+    SearchStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +39,8 @@ pub(crate) struct SearchOptions {
     intent: SearchIntent,
     limit: u32,
     combine: Option<QueryCombination>,
+    #[serde(rename = "async")]
+    background: bool,
 }
 
 impl Default for SearchOptions {
@@ -46,6 +50,7 @@ impl Default for SearchOptions {
             intent: SearchIntent::Exact,
             limit: 20,
             combine: None,
+            background: false,
         }
     }
 }
@@ -54,7 +59,7 @@ pub(crate) async fn search(
     State(state): State<ApiState>,
     options: Result<Query<SearchOptions>, QueryRejection>,
     multipart: Result<Multipart, MultipartRejection>,
-) -> Result<Json<SearchPayload>, ApiError> {
+) -> Result<Response, ApiError> {
     let Query(options) = options.map_err(|_| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -95,41 +100,54 @@ pub(crate) async fn search(
                 "The upload exceeded the time limit.",
             )
         })??;
-    state
-        .index(slot, move |index| {
-            let intent = match options.intent {
-                SearchIntent::Exact => ImageSearchIntent::Exact,
-                SearchIntent::Copy => ImageSearchIntent::Copy,
-                SearchIntent::Partial => {
-                    #[cfg(feature = "regions")]
-                    {
-                        let result = index
-                            .search_regions_bytes(&images[0], &options.collection, options.limit)
-                            .map_err(ApiError::index)?;
-                        return Ok(Json(SearchPayload::Single(result.into())));
-                    }
-                    #[cfg(not(feature = "regions"))]
-                    unreachable!("regional availability is checked before reading uploads");
-                }
-            };
-            if let Some(combination) = options.combine {
+    let background = options.background;
+    let task = move |index: &mut Index| execute_search(index, options, &images);
+    if background {
+        crate::search_jobs::submit(state, slot, task)
+    } else {
+        state
+            .index(slot, task)
+            .await
+            .map(|payload| Json(payload).into_response())
+    }
+}
+
+fn execute_search(
+    index: &mut Index,
+    options: SearchOptions,
+    images: &[Bytes],
+) -> Result<SearchPayload, ApiError> {
+    let intent = match options.intent {
+        SearchIntent::Exact => ImageSearchIntent::Exact,
+        SearchIntent::Copy => ImageSearchIntent::Copy,
+        SearchIntent::Partial => {
+            #[cfg(feature = "regions")]
+            {
                 let result = index
-                    .search_multiple_image_bytes(
-                        &images,
-                        &options.collection,
-                        options.limit,
-                        intent,
-                        combination,
-                    )
+                    .search_regions_bytes(&images[0], &options.collection, options.limit)
                     .map_err(ApiError::index)?;
-                return Ok(Json(SearchPayload::Multiple(result.into())));
+                return Ok(SearchPayload::Single(result.into()));
             }
-            let result = index
-                .search_image_bytes(&images[0], &options.collection, options.limit, intent)
-                .map_err(ApiError::index)?;
-            Ok(Json(SearchPayload::Single(result.into())))
-        })
-        .await
+            #[cfg(not(feature = "regions"))]
+            unreachable!("regional availability is checked before reading uploads");
+        }
+    };
+    if let Some(combination) = options.combine {
+        let result = index
+            .search_multiple_image_bytes(
+                images,
+                &options.collection,
+                options.limit,
+                intent,
+                combination,
+            )
+            .map_err(ApiError::index)?;
+        return Ok(SearchPayload::Multiple(result.into()));
+    }
+    let result = index
+        .search_image_bytes(&images[0], &options.collection, options.limit, intent)
+        .map_err(ApiError::index)?;
+    Ok(SearchPayload::Single(result.into()))
 }
 
 async fn read_images(mut multipart: Multipart, multiple: bool) -> Result<Vec<Bytes>, ApiError> {
