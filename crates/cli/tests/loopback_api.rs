@@ -769,9 +769,11 @@ fn resumes_an_interrupted_ingest_checkpoint_over_loopback() {
         (status, json(&body))
     };
     let local = format!("Origin: http://{authority}\r\nSec-Fetch-Site: same-origin\r\n");
-    assert_eq!(post(&route, &local).0, 409);
     assert_eq!(post("/v1/jobs/-1/resume", &local).0, 400);
-    assert_eq!(post("/v1/jobs/999/resume", &local).0, 404);
+    for _ in 0..16 {
+        assert_eq!(post(&route, &local).0, 409);
+        assert_eq!(post("/v1/jobs/999/resume", &local).0, 404);
+    }
     drop(lease);
     drop(writer);
 
