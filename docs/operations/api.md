@@ -99,6 +99,11 @@ Use `GET /v1/jobs` to list local manifest jobs and `GET /v1/jobs/{id}` for
 progress on a job from `openlens index add --manifest … --job`. Each summary
 includes the state, completed and failed row counts, and last update time.
 
+Use `GET /v1/jobs/{id}/results?limit=20` to read saved row outcomes in manifest line order.
+Pass `next_after` as `after` to continue. The response includes indexed, unchanged,
+skipped, and failed file counts when the worker produced an ingest report.
+For complete local error details, use `openlens jobs results ID`.
+
 Send `POST /v1/jobs/{id}/cancel` to request a stop before the next manifest row.
 Send `POST /v1/jobs/{id}/resume` to continue a cancelled or interrupted job.
 A `202 Accepted` response means the worker acquired the lease. Read the job

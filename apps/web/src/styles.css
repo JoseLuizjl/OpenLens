@@ -198,6 +198,12 @@ p { margin: 0.5rem 0; }
 .job-state { font-weight: 620; color: var(--accent); }
 .job-list time { color: var(--muted); font-size: 0.85rem; }
 .job-actions { margin-top: 0.65rem; }
+.ingest-rows { margin-top: 0.65rem; }
+.ingest-rows summary { color: var(--accent); cursor: pointer; }
+.ingest-rows section { margin-top: 0.5rem; }
+.ingest-rows ul { padding-left: 1.25rem; }
+.ingest-rows p { margin: 0.25rem 0 0.65rem; }
+.ingest-rows code { overflow-wrap: anywhere; }
 .jobs .search-error { margin-bottom: 0.65rem; }
 
 .notice, .search-error { color: #7c281b; background: #f9ebe7; border-radius: 4px; padding: 0.6rem 0.75rem; }
