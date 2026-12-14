@@ -213,8 +213,19 @@ impl Index {
 
 impl IngestJob<'_> {
     pub fn process_saved<E: From<Error>>(
+        self,
+        saved: IngestJobInput,
+        cancellation_requested: impl FnMut() -> std::result::Result<bool, E>,
+        emit: impl FnMut(&Record<IngestReport>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<IngestJobSummary, E> {
+        self.process_saved_with_path_check(saved, |_| Ok(()), cancellation_requested, emit)
+    }
+
+    /// Apply a caller's path policy before ingesting each resolved manifest row.
+    pub fn process_saved_with_path_check<E: From<Error>>(
         mut self,
         saved: IngestJobInput,
+        mut validate_path: impl FnMut(&Path) -> Result<()>,
         mut cancellation_requested: impl FnMut() -> std::result::Result<bool, E>,
         mut emit: impl FnMut(&Record<IngestReport>) -> std::result::Result<(), E>,
     ) -> std::result::Result<IngestJobSummary, E> {
@@ -237,6 +248,7 @@ impl IngestJob<'_> {
             let result = row.and_then(|item| {
                 let result = (|| {
                     let path = resolve_path(&saved.base, &item.path)?;
+                    validate_path(&path)?;
                     let collection = item.collection.as_deref().unwrap_or(&saved.collection);
                     self.ingest(&path, collection, item.recursive.unwrap_or(saved.recursive))
                 })();
