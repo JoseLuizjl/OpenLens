@@ -188,6 +188,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        /** Read a search job's current state and result */
+        get: operations["searchJobStatus"];
+        put?: never;
+        post?: never;
+        /** Cancel a pending search or delete a retained terminal job */
+        delete: operations["cancelOrDeleteSearchJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/search/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream search state transitions */
+        get: operations["searchJobEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assets/{id}/occurrences": {
         parameters: {
             query?: never;
@@ -387,6 +424,16 @@ export interface components {
             cancel_requested: boolean;
             /** Format: date-time */
             updated_at: string;
+        };
+        SearchJob: {
+            id: number;
+            /** @enum {string} */
+            state: "queued" | "running" | "finished" | "failed" | "cancelled";
+            result: components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | null;
+            error: {
+                code: string;
+                message: string;
+            } | null;
         };
         SearchResult: {
             /** @constant */
@@ -714,6 +761,8 @@ export interface operations {
                 limit?: number;
                 /** @description Required for multiple images. Combine exact or copy evidence from any query or from every query. */
                 combine?: components["schemas"]["QueryCombination"];
+                /** @description Return a search job after reading the query upload. */
+                async?: boolean;
             };
             header?: never;
             path?: never;
@@ -737,7 +786,97 @@ export interface operations {
                     "application/json": components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"];
                 };
             };
+            /** @description An asynchronous search job accepted by the daemon. */
+            202: {
+                headers: {
+                    /** @description Search job status URI. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: number;
+                        /** Format: uri-reference */
+                        status_url: string;
+                    };
+                };
+            };
             501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    searchJobStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Search job state. Result is available once the job finishes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchJob"];
+                };
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelOrDeleteSearchJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The search was cancelled or its retained state was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    searchJobEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replay state changes with IDs strictly greater than this value. */
+                "Last-Event-ID"?: number;
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each state event contains a numeric ID and the search job state as JSON. The stream ends after the terminal event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { readIndex, searchImage, searchImages } from "./api";
-import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchResult } from "./api";
+import { readIndex, searchImage, searchImages, searchRegions } from "./api";
+import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchProgress, SearchResult } from "./api";
 import { CollectionForm } from "./CollectionForm";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
@@ -116,6 +116,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
   const [result, setResult] = useState<SearchResult | MultiSearchResult>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<SearchProgress>();
   const picker = useRef<HTMLInputElement>(null);
   const addPicker = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
@@ -191,11 +192,14 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
     const request = new AbortController();
     pending.current = request;
     setBusy(true);
+    setProgress(undefined);
     setError(undefined);
     setResult(undefined);
     const search = multiple
       ? searchImages(files, intent === "partial" ? "exact" : intent, collection, limit, combination, request.signal)
-      : searchImage(queryFile, intent, collection, limit, request.signal);
+      : intent === "partial"
+        ? searchRegions(queryFile, collection, limit, request.signal, setProgress)
+        : searchImage(queryFile, intent, collection, limit, request.signal);
     search.then((response) => {
       if (pending.current === request) setResult(response);
     }).catch((failure: unknown) => {
@@ -351,7 +355,7 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
             </div>
           </form>
         </section>
-        <Results result={resultMatchesQuery ? result : undefined} busy={busy} queryPreview={preview} />
+        <Results result={resultMatchesQuery ? result : undefined} busy={busy} progress={progress} queryPreview={preview} />
       </div>
     </>
   );
