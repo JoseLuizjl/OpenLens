@@ -416,6 +416,13 @@ impl Index {
         )?)
     }
 
+    pub fn optimize(&self) -> Result<()> {
+        // Consider every table and keep SQLite's temporary analysis limit enabled.
+        self.connection
+            .execute_batch("PRAGMA main.optimize = 0x10012;")?;
+        Ok(())
+    }
+
     pub fn verify(&self) -> Result<()> {
         let integrity: String =
             self.connection
@@ -538,6 +545,30 @@ fn has_image_extension(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::{MatchType, SearchStatus};
+
+    #[test]
+    fn optimizes_query_planner_statistics_without_advancing_generation() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let directory = sandbox.path().join("index");
+        Index::initialize(&directory).unwrap();
+        let mut index = Index::open(&directory).unwrap();
+        index.create_collection("private").unwrap();
+        let generation = index.stats().unwrap().generation;
+
+        index.optimize().unwrap();
+        let analyzed: i64 = index
+            .connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'collections'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(analyzed > 0);
+        index.optimize().unwrap();
+        assert_eq!(index.stats().unwrap().generation, generation);
+        index.verify().unwrap();
+    }
 
     #[test]
     fn legacy_versions_keep_exact_results_and_accept_perceptual_backfill() {

@@ -176,6 +176,12 @@ lines beginning with `#` are comments. The file supports up to 256 rules and
 64 KiB. The complete rules file is checked before any entries are ingested.
 To ingest an excluded file on purpose, pass the file directly to `index add`.
 
+## Optimize the index
+
+Run `openlens --offline --index ./data index optimize` to let SQLite update query
+planner statistics where needed. The operation preserves the search generation
+and supports JSON output with `--format json`.
+
 ## Back up and restore an index
 
 Choose new export and restore directories with an existing parent.

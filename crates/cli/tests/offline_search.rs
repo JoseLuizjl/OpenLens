@@ -63,6 +63,16 @@ fn offline_index_round_trip_across_processes() {
         generation
     );
 
+    assert_eq!(
+        success(&index, &["index", "optimize"])["optimization"],
+        "complete"
+    );
+    assert_eq!(
+        success(&index, &["index", "stats"])["generation"],
+        generation
+    );
+    assert_eq!(success(&index, &["index", "verify"])["integrity"], "ok");
+
     let exact = success(
         &index,
         &["search", original.to_str().unwrap(), "--limit", "1"],
