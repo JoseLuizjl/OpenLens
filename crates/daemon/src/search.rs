@@ -457,7 +457,7 @@ impl From<Occurrence> for PublicOccurrence {
     }
 }
 
-fn display_name(path: &str) -> Option<String> {
+pub(crate) fn display_name(path: &str) -> Option<String> {
     path.rsplit(['/', '\\'])
         .next()
         .filter(|name| !name.is_empty())

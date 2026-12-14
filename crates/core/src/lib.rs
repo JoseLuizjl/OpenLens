@@ -1,4 +1,5 @@
 mod ann;
+mod asset_occurrences;
 mod backup;
 mod duplicates;
 #[cfg(feature = "onnx")]
@@ -26,6 +27,7 @@ mod visual;
 
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;
+pub use asset_occurrences::{AssetOccurrence, AssetOccurrences};
 pub use backup::BackupReport;
 pub use duplicates::DuplicateOccurrence;
 #[cfg(feature = "onnx")]

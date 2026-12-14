@@ -144,6 +144,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/assets/{id}/occurrences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List indexed observations of an image in a collection */
+        get: operations["assetOccurrences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assets/{id}/preview": {
         parameters: {
             query?: never;
@@ -187,6 +204,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AssetOccurrencePage: {
+            asset_id: string;
+            collection: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            occurrence_count: number;
+            /** Format: int64 */
+            next_offset: number | null;
+            occurrences: {
+                display_name: string | null;
+                /** Format: date-time */
+                observed_at: string;
+            }[];
+        };
         /** @enum {string} */
         Intent: "exact" | "copy" | "partial";
         /** @enum {string} */
@@ -544,6 +576,38 @@ export interface operations {
                 };
             };
             501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    assetOccurrences: {
+        parameters: {
+            query?: {
+                collection?: string;
+                limit?: number;
+                offset?: number;
+                /** @description Pass the generation returned by the first page when requesting a nonzero offset. */
+                generation?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A generation-checked page of redacted observations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetOccurrencePage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
