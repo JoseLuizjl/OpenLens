@@ -85,6 +85,40 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/ingest:
+    post:
+      operationId: submitIngestJob
+      summary: Start ingest from a local JSONL manifest
+      description: Submit an absolute local manifest path. The JSON body may contain up to 64 KiB and the manifest may contain up to 16 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [manifest]
+              additionalProperties: false
+              properties:
+                manifest: { type: string }
+                collection: { type: string, default: default }
+                recursive: { type: boolean, default: false }
+      responses:
+        "202":
+          description: The local manifest has been saved as a durable job.
+          headers:
+            Location:
+              description: Job status URI.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestAccepted" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/jobs:
     get:
       operationId: listIngestJobs
@@ -312,12 +346,7 @@ paths:
               schema: { type: string, format: uri-reference }
           content:
             application/json:
-              schema:
-                type: object
-                required: [id, status_url]
-                properties:
-                  id: { type: integer, format: int64, minimum: 1 }
-                  status_url: { type: string, format: uri-reference }
+              schema: { $ref: "#/components/schemas/IngestAccepted" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -515,6 +544,12 @@ components:
           properties:
             kind: { const: copy_candidate }
             result: { $ref: "#/components/schemas/CopyCandidate" }
+    IngestAccepted:
+      type: object
+      required: [id, status_url]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        status_url: { type: string, format: uri-reference }
     IngestJob:
       type: object
       required: [id, state, rows_done, failed_rows, cancel_requested, updated_at]

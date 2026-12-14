@@ -530,6 +530,110 @@ fn combines_uploaded_images_with_scoped_and_redacted_evidence() {
 }
 
 #[test]
+fn submits_a_local_manifest_and_indexes_its_valid_rows_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let photo = temp.path().join("submitted.png");
+    let manifest = temp.path().join("local-manifest.jsonl");
+    RgbImage::from_pixel(32, 32, Rgb([21, 102, 176]))
+        .save(&photo)
+        .unwrap();
+    std::fs::write(
+        &manifest,
+        "{\"path\":\"submitted.png\"}\n{\"path\":\"//example.invalid/media/unreadable.png\"}\n",
+    )
+    .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "photos"]);
+
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let local = "Content-Type: application/json\r\n";
+    let valid = serde_json::json!({"manifest": manifest, "collection": "photos"}).to_string();
+    let post = |headers: &str, body: &str| {
+        let (status, body) = request(
+            address,
+            &host,
+            "POST",
+            "/v1/ingest",
+            headers,
+            body.as_bytes(),
+        );
+        (status, json(&body))
+    };
+    assert_eq!(
+        post(
+            "Content-Type: application/json\r\nOrigin: https://example.invalid\r\n",
+            &valid
+        )
+        .0,
+        403
+    );
+    assert_eq!(post("", &valid).0, 415);
+    assert_eq!(post(local, r#"{"manifest":7}"#).0, 400);
+    assert_eq!(post(local, &" ".repeat(64 * 1024 + 1)).0, 413);
+    assert_eq!(
+        post(
+            local,
+            r#"{"manifest":"//example.invalid/share/manifest.jsonl"}"#
+        )
+        .0,
+        422
+    );
+    assert_eq!(post(local, r#"{"manifest":"relative.jsonl"}"#).0, 422);
+    let missing = serde_json::json!({"manifest":temp.path().join("missing.jsonl")}).to_string();
+    assert_eq!(post(local, &missing).0, 422);
+    assert_eq!(cli_json(&index, &["jobs", "list"]), serde_json::json!([]));
+
+    let (status, accepted) = post(local, &valid);
+    assert_eq!(status, 202, "{accepted}");
+    let id = accepted["id"].as_i64().unwrap();
+    let status_url = format!("/v1/jobs/{id}");
+    assert_eq!(
+        accepted,
+        serde_json::json!({"id":id,"status_url":status_url})
+    );
+    let deadline = std::time::Instant::now() + HTTP_TIMEOUT;
+    loop {
+        let (status, body) = request(address, &host, "GET", &status_url, "", b"");
+        assert_eq!(status, 200);
+        let summary = json(&body);
+        if summary["state"] == "finished" {
+            assert_eq!(summary["rows_done"], 2);
+            assert_eq!(summary["failed_rows"], 1);
+            assert!(!String::from_utf8_lossy(&body).contains("local-manifest.jsonl"));
+            break;
+        }
+        assert_eq!(summary["state"], "running", "{summary}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "submitted ingest job did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let records = cli_json(&index, &["jobs", "results", &id.to_string()]);
+    assert_eq!(records[0]["result"]["indexed"], 1);
+    assert_eq!(records[1]["status"], "error");
+    assert!(
+        records[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("absolute local filesystem path")
+    );
+    assert_eq!(
+        cli_json(
+            &index,
+            &["search", photo.to_str().unwrap(), "--collection", "photos"]
+        )["status"],
+        "match"
+    );
+    assert_eq!(
+        cli_json(&index, &["search", photo.to_str().unwrap()])["status"],
+        "no_match"
+    );
+}
+
+#[test]
 fn resumes_an_interrupted_ingest_checkpoint_over_loopback() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

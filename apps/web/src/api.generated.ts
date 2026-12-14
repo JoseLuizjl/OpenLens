@@ -59,6 +59,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start ingest from a local JSONL manifest
+         * @description Submit an absolute local manifest path. The JSON body may contain up to 64 KiB and the manifest may contain up to 16 MiB.
+         */
+        post: operations["submitIngestJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/jobs": {
         parameters: {
             query?: never;
@@ -363,6 +383,12 @@ export interface components {
             kind: "copy_candidate";
             result: components["schemas"]["CopyCandidate"];
         });
+        IngestAccepted: {
+            /** Format: int64 */
+            id: number;
+            /** Format: uri-reference */
+            status_url: string;
+        };
         IngestJob: {
             /** Format: int64 */
             id: number;
@@ -523,6 +549,45 @@ export interface operations {
             413: components["responses"]["Error"];
             415: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitIngestJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    manifest: string;
+                    /** @default default */
+                    collection?: string;
+                    /** @default false */
+                    recursive?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The local manifest has been saved as a durable job. */
+            202: {
+                headers: {
+                    /** @description Job status URI. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -769,12 +834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: int64 */
-                        id: number;
-                        /** Format: uri-reference */
-                        status_url: string;
-                    };
+                    "application/json": components["schemas"]["IngestAccepted"];
                 };
             };
             404: components["responses"]["Error"];
