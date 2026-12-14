@@ -31,9 +31,10 @@ preview. A regional comparison highlights the verified polygon. A cropped
 search shows the cropped query. When a source file has moved
 or changed, the comparison shows that the indexed preview is unavailable.
 
-Open **Jobs** to view manifest ingest progress and row failures. Submit a manifest
-with `openlens index add --manifest FILE --job`. The browser can request
-cancellation or resume a stopped job from its last saved row.
+Open **Jobs** to submit a local JSONL manifest and view ingest progress and row
+failures. Enter the absolute manifest path on the machine running OpenLens and
+choose the target collection. The browser can request cancellation or resume a
+stopped job from its last saved row. From the terminal, submit a manifest with `openlens index add --manifest FILE --job`.
 
 Open **Collections** to create a new collection or choose one to search.
 The collection list refreshes after a successful creation.
