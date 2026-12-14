@@ -31,6 +31,10 @@ preview. A regional comparison highlights the verified polygon. A cropped
 search shows the cropped query. When a source file has moved
 or changed, the comparison shows that the indexed preview is unavailable.
 
+Open **Jobs** to view manifest ingest progress and row failures. Submit a manifest
+with `openlens index add --manifest FILE --job`. The browser can request
+cancellation or resume a stopped job from its last saved row.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.

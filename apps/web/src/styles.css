@@ -184,6 +184,16 @@ p { margin: 0.5rem 0; }
   overflow-wrap: anywhere;
 }
 
+.jobs { max-width: 49rem; }
+.jobs code { overflow-wrap: anywhere; }
+.job-list { list-style: none; margin: 0; padding: 0; }
+.job-list > li { padding: 1rem 0; border-top: 1px solid var(--line); }
+.job-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem 1rem; }
+.job-state { font-weight: 620; color: var(--accent); }
+.job-list time { color: var(--muted); font-size: 0.85rem; }
+.job-actions { margin-top: 0.65rem; }
+.jobs .search-error { margin-bottom: 0.65rem; }
+
 .notice, .search-error { color: #7c281b; background: #f9ebe7; border-radius: 4px; padding: 0.6rem 0.75rem; }
 .notice { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
 .search-error { margin: 0; }

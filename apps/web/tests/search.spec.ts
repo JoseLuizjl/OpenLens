@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -37,7 +37,7 @@ async function texturePng(page: Page, seed: number): Promise<Buffer> {
   return Buffer.from(encoded, "base64");
 }
 
-test("searches the CLI index from the browser and reports an absent image", async ({ page }, testInfo) => {
+test("searches the CLI index and resumes a saved ingest job in the browser", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
@@ -258,6 +258,38 @@ test("searches the CLI index from the browser and reports an absent image", asyn
     expect(rejected.ok()).toBe(true);
     expect((await rejected.json()).regional).toMatchObject({ status: "no_verified_match", matches: [] });
     await expect(page.getByText("No verified regions in default.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Jobs", exact: true }).click();
+    await expect(page.getByText("No ingest jobs.")).toBeVisible();
+
+    const manifest = testInfo.outputPath("images.jsonl");
+    const marker = testInfo.outputPath("cancel-ingest");
+    await writeFile(testInfo.outputPath("job-source.png"), unrelated);
+    await writeFile(manifest, JSON.stringify({ path: "job-source.png" }) + "\n");
+    await writeFile(marker, "");
+    const cancelled = spawnSync(executable, [
+      ...common, "--format", "json", "index", "add", "--manifest", manifest, "--job", "--cancel-file", marker,
+    ], { encoding: "utf8", windowsHide: true });
+    expect(cancelled.status, cancelled.stderr).toBe(130);
+    const [savedJob] = JSON.parse(cli(["jobs", "list"]));
+    expect(savedJob).toMatchObject({ state: "cancelled", rows_done: 0 });
+
+    const job = page.getByRole("article", { name: `Manifest job ${savedJob.id}` });
+    await expect(job.getByRole("status")).toHaveText("Cancelled");
+    const jobPath = `/v1/jobs/${savedJob.id}`;
+    const resumeResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `${jobPath}/resume` && response.request().method() === "POST");
+    await job.getByRole("button", { name: `Resume job ${savedJob.id}` }).click();
+    const resumed = await resumeResponse;
+    expect(resumed.status()).toBe(202);
+    expect(resumed.headers().location).toBe(jobPath);
+    await expect(job.getByRole("status")).toHaveText("Finished");
+    await expect(job.getByText("1 row processed · 0 with errors")).toBeVisible();
+    expect(JSON.parse(cli(["jobs", "results", String(savedJob.id)]))).toMatchObject([
+      { line: 1, status: "ok", result: { indexed: 1 } },
+    ]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("jobs.png"), fullPage: true });
   } finally {
     lines.close();
     daemon.kill();
