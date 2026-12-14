@@ -15,6 +15,8 @@ export type SearchProgress = Extract<SearchJob["state"], "queued" | "running">;
 type Routes = paths;
 export type LocalModel = components["schemas"]["LocalModel"];
 export type ModelInventory = Routes["/v1/models"]["get"]["responses"][200]["content"]["application/json"];
+type IngestSubmission = Routes["/v1/ingest"]["post"]["requestBody"]["content"]["application/json"];
+type IngestAccepted = components["schemas"]["IngestAccepted"];
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
 type CollectionInput = Routes["/v1/collections"]["post"]["requestBody"]["content"]["application/json"];
 type CollectionCreation = components["schemas"]["CollectionCreation"];
@@ -163,6 +165,15 @@ export function searchImages(
 export function readModelInventory(after: string | undefined, signal: AbortSignal): Promise<ModelInventory> {
   const query = after ? "?" + new URLSearchParams({ after }).toString() : "";
   return request<ModelInventory>("/v1/models" + query, { signal });
+}
+
+export function submitIngestManifest(input: IngestSubmission, signal: AbortSignal): Promise<IngestAccepted> {
+  return request<IngestAccepted>("/v1/ingest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
 }
 
 export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {
