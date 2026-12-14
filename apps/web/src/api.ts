@@ -10,6 +10,7 @@ export type ExactMatch = components["schemas"]["ExactMatch"];
 export type CopyCandidate = components["schemas"]["CopyCandidate"];
 export type RegionalMatch = components["schemas"]["RegionalMatch"];
 export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
+export type SearchProgress = Extract<SearchJob["state"], "queued" | "running">;
 
 type Routes = paths;
 export type LocalModel = components["schemas"]["LocalModel"];
@@ -19,6 +20,8 @@ type CollectionInput = Routes["/v1/collections"]["post"]["requestBody"]["content
 type CollectionCreation = components["schemas"]["CollectionCreation"];
 type Capabilities = Routes["/v1/capabilities"]["get"]["responses"][200]["content"]["application/json"];
 type IndexStats = Routes["/v1/index/stats"]["get"]["responses"][200]["content"]["application/json"];
+type SearchAccepted = Routes["/v1/search"]["post"]["responses"][202]["content"]["application/json"];
+type SearchJob = components["schemas"]["SearchJob"];
 
 export interface IndexDetails {
   collections: Collections;
@@ -71,6 +74,76 @@ export function searchImage(
   body.set("image", image);
   const query = new URLSearchParams({ intent, collection, limit: String(limit) });
   return request<SearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
+
+export async function searchRegions(
+  image: File,
+  collection: string,
+  limit: number,
+  signal: AbortSignal,
+  onProgress: (state: SearchProgress) => void,
+): Promise<SearchResult> {
+  const body = new FormData();
+  body.set("image", image);
+  const query = new URLSearchParams({ intent: "partial", collection, limit: String(limit), async: "true" });
+  const { id } = await request<SearchAccepted>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+  const path = "/v1/search/" + encodeURIComponent(String(id));
+  try {
+    await waitForSearch(path, signal, onProgress);
+    const job = await request<SearchJob>(path, { signal });
+    if (job.state === "finished" && job.result && "matches" in job.result) return job.result;
+    if (job.state === "failed") throw new Error(job.error?.message ?? "The regional search failed.");
+    if (job.state === "cancelled") throw new Error("The regional search was cancelled.");
+    throw new Error("The connection to the regional search was interrupted. Try searching again.");
+  } catch (failure) {
+    // The original signal may already be aborted when the daemon needs the cancellation request.
+    void fetch(path, { method: "DELETE", keepalive: true }).catch(() => undefined);
+    throw failure;
+  }
+}
+
+function waitForSearch(
+  path: string,
+  signal: AbortSignal,
+  onProgress: (state: SearchProgress) => void,
+): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const events = new EventSource(path + "/events");
+    const timeout = window.setTimeout(done, 120_000);
+
+    function close() {
+      events.close();
+      window.clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+    }
+
+    function done() {
+      close();
+      resolve();
+    }
+
+    function abort() {
+      close();
+      reject(signal.reason);
+    }
+
+    signal.addEventListener("abort", abort, { once: true });
+    events.onerror = done;
+    events.addEventListener("state", (event: MessageEvent<string>) => {
+      let update: unknown;
+      try {
+        update = JSON.parse(event.data);
+      } catch {
+        done();
+        return;
+      }
+      if (typeof update !== "object" || update === null || !("state" in update)) return;
+      const state = update.state;
+      if (state === "queued" || state === "running") onProgress(state);
+      if (state === "finished" || state === "failed" || state === "cancelled") done();
+    });
+  });
 }
 
 export function searchImages(

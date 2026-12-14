@@ -5,6 +5,7 @@ mod jobs;
 mod models;
 mod preview;
 mod search;
+mod search_jobs;
 mod static_site;
 
 use std::io;
@@ -95,6 +96,11 @@ pub fn run(
             .route("/v1/assets/{id}/occurrences", get(asset_occurrences::list))
             .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
+            .route(
+                "/v1/search/{id}",
+                get(search_jobs::status).delete(search_jobs::delete),
+            )
+            .route("/v1/search/{id}/events", get(search_jobs::events))
             .route("/v1/jobs/{id}/resume", post(ingest_resume::resume))
             .route("/v1/openapi.yaml", get(openapi))
             .fallback(not_found)
@@ -125,6 +131,7 @@ struct ApiState {
     origin: Arc<str>,
     slots: Arc<Semaphore>,
     ingest_slots: Arc<Semaphore>,
+    search_jobs: Arc<search_jobs::SearchJobs>,
     site: Option<Arc<static_site::Site>>,
 }
 
@@ -148,6 +155,7 @@ impl ApiState {
             default_authority,
             slots: Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
             ingest_slots: Arc::new(Semaphore::new(1)),
+            search_jobs: Arc::default(),
             site,
         }
     }

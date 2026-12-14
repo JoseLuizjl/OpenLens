@@ -40,6 +40,17 @@ The response reports a verified polygon for each regional match. The
 `region_in` field identifies the image whose original pixel coordinates the
 polygon uses.
 
+Add `async=true` to an image search to receive `202` with a job status URI
+instead of holding the upload request open. Read the status URI for the
+result or error. Append `/events` to stream real state changes. Reconnect
+with `Last-Event-ID` to read later transitions. The server closes the stream
+at the terminal state.
+
+`DELETE` on the status URI cancels active work and discards its result.
+An image decode already in progress can finish before its worker slot is
+available. Delete a terminal job to remove its result immediately. The daemon
+keeps up to 16 jobs in memory and expires completed results after five minutes.
+
 Use `GET /v1/assets/{id}/occurrences?collection=photos&limit=20` for source
 observations of an indexed image. Each row contains a display name and
 observation time. For later pages, pass `next_offset` as `offset` and reuse
