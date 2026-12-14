@@ -93,7 +93,7 @@ export function App() {
             )}
           </section>
         )}
-        {view === "jobs" && <Jobs />}
+        {view === "jobs" && <Jobs collections={index?.collections} collection={collection} />}
       </main>
     </div>
   );

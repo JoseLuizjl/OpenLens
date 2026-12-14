@@ -37,7 +37,7 @@ async function texturePng(page: Page, seed: number): Promise<Buffer> {
   return Buffer.from(encoded, "base64");
 }
 
-test("searches the CLI index, pages observations, resumes ingest, and creates a collection", async ({ page }, testInfo) => {
+test("searches images, pages observations, and submits and resumes ingest", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
@@ -355,6 +355,45 @@ test("searches the CLI index, pages observations, resumes ingest, and creates a 
     ]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("jobs.png"), fullPage: true });
+
+    const submitForm = page.getByRole("form", { name: "Ingest a manifest" });
+    const manifestInput = submitForm.getByLabel("Manifest path");
+    const startIngest = submitForm.getByRole("button", { name: "Start ingest" });
+    const submittedManifest = testInfo.outputPath("browser-ingest.jsonl");
+    const inputDirectory = testInfo.outputPath("submit-input");
+    const submittedImage = resolve(inputDirectory, "nested", "job-submitted.png");
+    await mkdir(dirname(submittedImage), { recursive: true });
+    await writeFile(submittedImage, absent);
+    await writeFile(submittedManifest, JSON.stringify({ path: "submit-input" }) + "\n");
+
+    const nextSubmission = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/v1/ingest" && response.request().method() === "POST");
+    await manifestInput.fill("relative.jsonl");
+    const invalidSubmission = nextSubmission();
+    await startIngest.click();
+    expect((await invalidSubmission).status()).toBe(422);
+    await expect(submitForm.getByRole("alert"))
+      .toHaveText("Use an existing absolute local manifest path, a known collection, and a manifest up to 16 MiB.");
+    await expect(manifestInput).toHaveValue("relative.jsonl");
+
+    await manifestInput.fill(submittedManifest);
+    await submitForm.getByLabel("Target collection").selectOption("private");
+    await submitForm.getByLabel("Include subdirectories").check();
+    const acceptedSubmission = nextSubmission();
+    await startIngest.click();
+    const submitted = await acceptedSubmission;
+    expect(submitted.status()).toBe(202);
+    const submittedJob = await submitted.json();
+    expect(submitted.headers().location).toBe(submittedJob.status_url);
+    expect(submitted.request().postDataJSON()).toMatchObject({ collection: "private", recursive: true });
+    await expect(submitForm.getByRole("status")).toHaveText("Submitted manifest job " + submittedJob.id + ".");
+    await expect(manifestInput).toHaveValue("");
+    const submittedEntry = page.getByRole("article", { name: "Manifest job " + submittedJob.id });
+    await expect(submittedEntry.getByRole("status")).toHaveText("Finished");
+    await expect(submittedEntry.getByText("1 row processed · 0 with errors")).toBeVisible();
+    expect(JSON.parse(cli(["search", submittedImage, "--collection", "private"]))).toMatchObject({ status: "match" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("manifest-ingest.png"), fullPage: true });
 
     await page.getByRole("button", { name: "Collections", exact: true }).click();
     const create = page.getByRole("button", { name: "Create collection" });

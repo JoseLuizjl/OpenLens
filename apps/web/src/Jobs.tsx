@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ManifestIngestForm } from "./ManifestIngestForm";
 import { changeIngestJob, readIngestJobs, type IngestJob, type JobAction } from "./api";
 
 const POLL_INTERVAL_MS = 2000;
@@ -15,7 +16,8 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The local index could not read or update the job.";
 }
 
-export function Jobs() {
+export function Jobs({ collections, collection }: { collections: string[] | undefined; collection: string }) {
+  const [revision, setRevision] = useState(0);
   const [jobs, setJobs] = useState<IngestJob[]>();
   const [loadError, setLoadError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
@@ -47,7 +49,7 @@ export function Jobs() {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [action]);
+  }, [action, revision]);
 
   useEffect(() => () => actionRequest.current?.abort(), []);
 
@@ -70,15 +72,12 @@ export function Jobs() {
   return (
     <section className="jobs" aria-labelledby="jobs-heading">
       <h1 id="jobs-heading">Jobs</h1>
+      <ManifestIngestForm collections={collections} initialCollection={collection}
+        onAccepted={() => setRevision((value) => value + 1)} />
       {loadError && <p className="search-error" role="alert">{loadError}</p>}
       {actionError && <p className="search-error" role="alert">{actionError}</p>}
       {!jobs && !loadError && <p role="status">Loading ingest jobs…</p>}
-      {jobs?.length === 0 && (
-        <>
-          <p>No ingest jobs.</p>
-          <p>Create a job with <code>openlens index add --manifest FILE --job</code>.</p>
-        </>
-      )}
+      {jobs?.length === 0 && <p>No ingest jobs.</p>}
       {jobs && jobs.length > 0 && (
         <ul className="job-list" aria-label="Manifest ingest jobs">
           {jobs.map((job) => {
