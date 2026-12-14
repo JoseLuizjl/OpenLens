@@ -165,7 +165,9 @@ p { margin: 0.5rem 0; }
   background: var(--accent);
   opacity: 0.45;
 }
-.occurrences { margin: 0.6rem 0; padding-left: 1.25rem; }
+.occurrence-history { margin-top: 0.65rem; }
+.observations p { margin: 0.45rem 0; }
+.occurrences { margin: 0.6rem 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
 .occurrences time { display: block; overflow-wrap: anywhere; }
 .notes { margin: 0.5rem 0 1rem; padding-left: 1.25rem; color: var(--muted); }
 .distances { display: flex; gap: 1rem; flex-wrap: wrap; margin: 0.6rem 0 0; }

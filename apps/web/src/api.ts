@@ -10,6 +10,11 @@ export type ExactMatch = components["schemas"]["ExactMatch"];
 export type CopyCandidate = components["schemas"]["CopyCandidate"];
 export type RegionalMatch = components["schemas"]["RegionalMatch"];
 export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
+export type AssetOccurrencePage = components["schemas"]["AssetOccurrencePage"];
+export interface OccurrenceCursor {
+  offset: number;
+  generation: number;
+}
 
 type Routes = paths;
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
@@ -92,6 +97,23 @@ export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {
 export async function changeIngestJob(id: number, action: JobAction, signal: AbortSignal): Promise<void> {
   const path = `/v1/jobs/${encodeURIComponent(String(id))}/${action}`;
   await request<unknown>(path, { method: "POST", signal });
+}
+
+export function readAssetOccurrences(
+  assetId: string,
+  collection: string,
+  cursor: OccurrenceCursor | undefined,
+  signal: AbortSignal,
+): Promise<AssetOccurrencePage> {
+  const query = new URLSearchParams({ collection, limit: "10" });
+  if (cursor) {
+    query.set("offset", String(cursor.offset));
+    query.set("generation", String(cursor.generation));
+  }
+  return request<AssetOccurrencePage>(
+    "/v1/assets/" + encodeURIComponent(assetId) + "/occurrences?" + query.toString(),
+    { signal },
+  );
 }
 
 export function assetPreviewUrl(assetId: string, collection: string): string {

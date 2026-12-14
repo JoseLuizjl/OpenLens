@@ -37,7 +37,7 @@ async function texturePng(page: Page, seed: number): Promise<Buffer> {
   return Buffer.from(encoded, "base64");
 }
 
-test("searches the CLI index, resumes ingest, and creates a collection", async ({ page }, testInfo) => {
+test("searches the CLI index, pages observations, resumes ingest, and creates a collection", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const executable = process.env.OPENLENS_WEB_CLI;
   if (!executable) {
@@ -209,6 +209,55 @@ test("searches the CLI index, resumes ingest, and creates a collection", async (
     await expect(comparison.getByText("The indexed preview is unavailable.")).toBeVisible();
     await expect(comparedQuery).toHaveJSProperty("naturalWidth", 32);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+    const observationDirectory = testInfo.outputPath("observations");
+    await mkdir(observationDirectory, { recursive: true });
+    await Promise.all(Array.from({ length: 11 }, (_, position) =>
+      writeFile(resolve(observationDirectory, "observation-" + String(position).padStart(2, "0") + ".png"), source)));
+    cli(["collection", "create", "observations"]);
+    cli(["index", "add", observationDirectory, "--recursive", "--collection", "observations"]);
+    await page.reload();
+    await expect(page.getByText("Local index ready")).toBeVisible();
+    await collection.selectOption("observations");
+    const observationChooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Choose image" }).click();
+    await (await observationChooser).setFiles({ name: "observed.png", mimeType: "image/png", buffer: source });
+    await page.getByRole("button", { name: "Search images" }).click();
+    const firstPage = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith("/occurrences") && url.searchParams.get("collection") === "observations";
+    });
+    await page.getByText("Occurrence history (11)", { exact: true }).press("Enter");
+    expect((await firstPage).status()).toBe(200);
+    const observations = page.getByRole("region", { name: "Indexed observations" });
+    await expect(observations.getByRole("status")).toHaveText("Showing 10 of 11 observations.");
+    await expect(observations.getByRole("listitem")).toHaveCount(10);
+    await expect(observations.locator("time").first()).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
+    await expect(observations.getByText("source.png", { exact: true })).toHaveCount(0);
+
+    const additionalObservation = resolve(observationDirectory, "observation-11.png");
+    await writeFile(additionalObservation, source);
+    cli(["index", "add", additionalObservation, "--collection", "observations"]);
+    const loadMore = observations.getByRole("button", { name: "Load more observations" });
+    const changedPage = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith("/occurrences") && url.searchParams.get("offset") === "10";
+    });
+    await loadMore.click();
+    const conflict = await changedPage;
+    expect(conflict.status()).toBe(409);
+    expect(new URL(conflict.url()).searchParams.get("generation")).toMatch(/^\d+$/);
+    await expect(observations.getByRole("alert")).toHaveText("The index changed. Read the first page again.");
+    await observations.getByRole("button", { name: "Reload occurrence history" }).click();
+    await expect(observations.getByRole("status")).toHaveText("Showing 10 of 12 observations.");
+    await loadMore.click();
+    await expect(observations.getByRole("status")).toHaveText("Showing 12 of 12 observations.");
+    await expect(observations.getByText("observation-11.png", { exact: true })).toBeVisible();
+    await expect(loadMore).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("observations.png"), fullPage: true });
+    await collection.selectOption("default");
+    await expect(observations).toBeHidden();
 
     await page.setViewportSize({ width: 1280, height: 800 });
     const regionalSource = testInfo.outputPath("regional-source.png");
