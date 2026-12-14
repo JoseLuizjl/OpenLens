@@ -38,6 +38,13 @@ observation time. For later pages, pass `next_offset` as `offset` and reuse
 `generation` from the first response. Start again at offset zero after
 `409 index_generation_changed`.
 
+Send `POST /v1/ingest` with `Content-Type: application/json` and a body such as
+`{"manifest":"/home/me/images.jsonl","collection":"photos"}`. Use an absolute
+path on the daemon's filesystem. Relative rows in the manifest resolve from
+the manifest directory. The daemon saves the manifest and returns a job ID
+and status URI. When the daemon worker is busy, wait for the active job before
+submitting another. A saved job can be resumed through its status controls.
+
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
 generation, match classes, and distances as the offline CLI. Each occurrence
