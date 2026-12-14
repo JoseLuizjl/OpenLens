@@ -4,6 +4,7 @@ import { readIndex, searchImage, searchImages } from "./api";
 import type { IndexDetails, Intent, MultiSearchResult, QueryCombination, SearchResult } from "./api";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
+import { Jobs } from "./Jobs";
 
 const FILE_TYPES = "image/jpeg,image/png,image/webp,image/gif";
 const DEFAULT_UPLOAD_LIMIT = 32 * 1024 * 1024;
@@ -18,7 +19,7 @@ function describeError(error: unknown): string {
 }
 
 export function App() {
-  const [view, setView] = useState<"search" | "collections">("search");
+  const [view, setView] = useState<"search" | "collections" | "jobs">("search");
   const [reload, setReload] = useState(0);
   const [index, setIndex] = useState<IndexDetails>();
   const [indexError, setIndexError] = useState<string>();
@@ -44,6 +45,7 @@ export function App() {
         <nav aria-label="Workspace">
           <button aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Search</button>
           <button aria-current={view === "collections" ? "page" : undefined} onClick={() => setView("collections")}>Collections</button>
+          <button aria-current={view === "jobs" ? "page" : undefined} onClick={() => setView("jobs")}>Jobs</button>
         </nav>
         <span className="index-status" role="status" data-ready={index !== undefined && indexError === undefined}>
           {indexError ? "Index unavailable" : index ? "Local index ready" : "Connecting"}
@@ -89,6 +91,7 @@ export function App() {
             )}
           </section>
         )}
+        {view === "jobs" && <Jobs />}
       </main>
     </div>
   );
