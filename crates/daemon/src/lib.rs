@@ -82,6 +82,7 @@ pub fn run(
                     .layer(DefaultBodyLimit::max(MAX_COLLECTION_BODY)),
             )
             .route("/v1/index/stats", get(index_stats))
+            .route("/v1/index/verify", post(verify_index))
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
             .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
@@ -322,6 +323,27 @@ async fn index_stats(State(state): State<ApiState>) -> Result<Json<IndexStats>, 
     state
         .index(state.reserve()?, |index| {
             index.stats().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+#[derive(Serialize)]
+struct IndexIntegrity {
+    integrity: &'static str,
+}
+
+async fn verify_index(State(state): State<ApiState>) -> Result<Json<IndexIntegrity>, ApiError> {
+    state
+        .index(state.reserve()?, |index| {
+            index.verify().map_err(|error| match error {
+                openlens_core::Error::InvalidIndex(_) => ApiError::new(
+                    StatusCode::CONFLICT,
+                    "index_integrity_failed",
+                    "The index failed verification. Run openlens index verify for local diagnostics.",
+                ),
+                error => ApiError::index(error),
+            })?;
+            Ok(Json(IndexIntegrity { integrity: "ok" }))
         })
         .await
 }

@@ -675,6 +675,67 @@ fn creates_collections_through_the_loopback_api() {
 }
 
 #[test]
+fn verifies_the_local_index_without_changing_its_generation() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "photos"]);
+    let before = cli_json(&index, &["index", "stats"]);
+    let expected = cli_json(&index, &["index", "verify"]);
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let verify = |headers| request(address, &host, "POST", "/v1/index/verify", headers, b"");
+
+    let (status, body) = verify("Origin: https://example.invalid\r\n");
+    assert_eq!(status, 403);
+    assert_eq!(json(&body)["error"]["code"], "forbidden_origin");
+    let (status, body) = verify("");
+    assert_eq!(status, 200);
+    assert_eq!(json(&body), expected);
+    assert_eq!(cli_json(&index, &["index", "stats"]), before);
+}
+
+#[cfg(feature = "regions")]
+#[test]
+fn reports_damaged_feature_segments_without_exposing_local_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("private-test-index");
+    let source = temp.path().join("source.png");
+    let mut seed: u32 = 147;
+    image::GrayImage::from_fn(320, 264, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        image::Luma([seed as u8])
+    })
+    .save(&source)
+    .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(
+        &index,
+        &["index", "add", source.to_str().unwrap(), "--regions"],
+    );
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let verify = || request(address, &host, "POST", "/v1/index/verify", "", b"");
+    assert_eq!(verify().0, 200);
+
+    let segment = std::fs::read_dir(index.join("regions-v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut bytes = std::fs::read(&segment).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(segment, bytes).unwrap();
+    let (status, body) = verify();
+    assert_eq!(status, 409);
+    assert_eq!(json(&body)["error"]["code"], "index_integrity_failed");
+    assert!(!String::from_utf8_lossy(&body).contains("private-test-index"));
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

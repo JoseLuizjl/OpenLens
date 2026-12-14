@@ -157,6 +157,25 @@ paths:
                   encodings: { type: integer }
                   occurrences: { type: integer }
         default: { $ref: "#/components/responses/Error" }
+  /v1/index/verify:
+    post:
+      operationId: verifyIndex
+      summary: Verify the integrity of the local index
+      description: The read-only check uses the local worker pool and returns after checking a consistent index snapshot.
+      responses:
+        "200":
+          description: The index passed verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [integrity]
+                properties:
+                  integrity: { const: ok }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/search:
     post:
       operationId: searchImage
