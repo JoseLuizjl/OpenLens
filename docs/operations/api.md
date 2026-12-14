@@ -93,6 +93,21 @@ listener. Browser calls use the same origin as the server. HTTP responses
 avoid caches, and the API exposes display names in place of filesystem paths.
 Network acquisition is disabled for this API.
 
+Submit a local batch to `POST /v1/search/batch` with an absolute JSONL
+manifest path. Each row supplies `image` and may override the collection,
+intent, or limit. Relative image paths resolve from the manifest directory.
+The submission body can contain up to 16 KiB. A manifest may contain up to
+64 rows and 1 MiB. Exact and copy intents are supported.
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"manifest":"/home/me/queries.jsonl","intent":"copy"}' http://127.0.0.1:8080/v1/search/batch
+```
+
+The search status and event endpoints report `rows_done` as each batch row
+finishes. The final result includes ordered rows and a count of errors or
+partially evaluated rows. Each successful row includes the collection and
+generation it searched. Cancellation stops at the next row boundary.
+
 ## Manifest ingest jobs
 
 Use `GET /v1/jobs` to list local manifest jobs and `GET /v1/jobs/{id}` for

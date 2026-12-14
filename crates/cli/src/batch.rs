@@ -1,23 +1,16 @@
 use std::fs::File;
 use std::io::{BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 use crate::{CliError, Format, Intent};
 
 pub(crate) use openlens_core::manifest::{IngestItem, resolve_path};
 use openlens_core::manifest::{Record, read_row};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SearchItem {
-    pub image: PathBuf,
-    pub collection: Option<String>,
-    pub intent: Option<Intent>,
-    pub limit: Option<u32>,
-}
+pub(crate) type SearchItem = openlens_core::manifest::SearchItem<Intent>;
 
 pub(crate) fn cancellation_requested(cancel_file: Option<&Path>) -> Result<bool, CliError> {
     let Some(marker) = cancel_file else {
