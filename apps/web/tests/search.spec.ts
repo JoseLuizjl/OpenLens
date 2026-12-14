@@ -227,7 +227,7 @@ test("searches the CLI index, pages observations, resumes ingest, and creates a 
       const url = new URL(response.url());
       return url.pathname.endsWith("/occurrences") && url.searchParams.get("collection") === "observations";
     });
-    await page.getByText("Occurrence history (11)", { exact: true }).press("Enter");
+    await page.getByText("Occurrence history", { exact: true }).press("Enter");
     expect((await firstPage).status()).toBe(200);
     const observations = page.getByRole("region", { name: "Indexed observations" });
     await expect(observations.getByRole("status")).toHaveText("Showing 10 of 11 observations.");

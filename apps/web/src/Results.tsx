@@ -66,7 +66,7 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
               {single.matches.map((match) => (
                 <li key={match.asset_id}>
                   <ExactHit match={match} />
-                  <OccurrenceHistory assetId={match.asset_id} collection={single.collection} count={match.occurrence_count} />
+                  <OccurrenceHistory assetId={match.asset_id} collection={single.collection} />
                   {comparison(match.asset_id)}
                 </li>
               ))}

@@ -4,21 +4,19 @@ import { readAssetOccurrences, type AssetOccurrencePage, type OccurrenceCursor }
 interface OccurrenceHistoryProps {
   assetId: string;
   collection: string;
-  count?: number;
 }
 
-export function OccurrenceHistory({ assetId, collection, count }: OccurrenceHistoryProps) {
+export function OccurrenceHistory({ assetId, collection }: OccurrenceHistoryProps) {
   const [open, setOpen] = useState(false);
-  const label = count === undefined ? "Occurrence history" : "Occurrence history (" + count + ")";
   return (
     <details className="occurrence-history" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>{label}</summary>
+      <summary>Occurrence history</summary>
       {open && <Observations key={collection + "/" + assetId} assetId={assetId} collection={collection} />}
     </details>
   );
 }
 
-function Observations({ assetId, collection }: Omit<OccurrenceHistoryProps, "count">) {
+function Observations({ assetId, collection }: OccurrenceHistoryProps) {
   const [query, setQuery] = useState<{ cursor?: OccurrenceCursor }>({});
   const [page, setPage] = useState<AssetOccurrencePage>();
   const [pending, setPending] = useState(true);
