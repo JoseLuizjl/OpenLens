@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { OccurrenceHistory } from "./OccurrenceHistory";
 import {
   assetPreviewUrl,
   type CopyCandidate,
@@ -63,21 +64,33 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
           {single && single.matches.length > 0 && (
             <ul className="result-list" aria-label="Exact matches">
               {single.matches.map((match) => (
-                <li key={match.asset_id}><ExactHit match={match} />{comparison(match.asset_id)}</li>
+                <li key={match.asset_id}>
+                  <ExactHit match={match} />
+                  <OccurrenceHistory assetId={match.asset_id} collection={single.collection} />
+                  {comparison(match.asset_id)}
+                </li>
               ))}
             </ul>
           )}
           {single && single.related.length > 0 && (
             <ul className="result-list" aria-label="Copy candidates">
               {single.related.map((candidate) => (
-                <li key={candidate.asset_id}><CopyHit hit={candidate} />{comparison(candidate.asset_id)}</li>
+                <li key={candidate.asset_id}>
+                  <CopyHit hit={candidate} />
+                  <OccurrenceHistory assetId={candidate.asset_id} collection={single.collection} />
+                  {comparison(candidate.asset_id)}
+                </li>
               ))}
             </ul>
           )}
-          {regionalMatches.length > 0 && (
+          {single && regionalMatches.length > 0 && (
             <ul className="result-list" aria-label="Verified regions">
               {regionalMatches.map((match) => (
-                <li key={match.asset_id}><RegionalHit hit={match} />{comparison(match.asset_id, match.alignment)}</li>
+                <li key={match.asset_id}>
+                  <RegionalHit hit={match} />
+                  <OccurrenceHistory assetId={match.asset_id} collection={single.collection} />
+                  {comparison(match.asset_id, match.alignment)}
+                </li>
               ))}
             </ul>
           )}
@@ -141,6 +154,7 @@ function GroupHits({ result }: { result: MultiSearchResult }) {
                   </li>
                 ))}
               </ul>
+              <OccurrenceHistory assetId={group.asset_id} collection={result.collection} />
             </article>
           </li>
         );
@@ -233,17 +247,7 @@ function ExactHit({ match, showName = true }: { match: ExactMatch; showName?: bo
     <article>
       {showName && <h3>{first?.display_name ?? "Indexed image"}</h3>}
       <p>{exactClass} · {match.width} × {match.height} px</p>
-      <details>
-        <summary>{match.occurrence_count} {match.occurrence_count === 1 ? "occurrence" : "occurrences"}</summary>
-        <ul className="occurrences">
-          {match.occurrences.map((occurrence, position) => (
-            <li key={position}>
-              <span>{occurrence.display_name ?? "Indexed image"}</span>
-              <time dateTime={occurrence.observed_at}>{occurrence.observed_at}</time>
-            </li>
-          ))}
-        </ul>
-      </details>
+
     </article>
   );
 }
