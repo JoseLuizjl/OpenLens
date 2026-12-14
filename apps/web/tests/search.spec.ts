@@ -274,9 +274,27 @@ test("searches the CLI index, pages observations, resumes ingest, and creates a 
     await page.getByLabel("Height (%)").fill("61");
     await page.getByRole("button", { name: "Apply crop" }).click();
     await page.getByLabel("Find matching regions").check();
-    const regionalResponse = page.waitForResponse((response) => response.url().includes("intent=partial"));
+    const regionalAccepted = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/v1/search" && url.searchParams.get("intent") === "partial";
+    });
+    const regionalEvents = page.waitForResponse((response) => /\/v1\/search\/\d+\/events$/.test(response.url()));
+    const regionalResult = page.waitForResponse((response) => /\/v1\/search\/\d+$/.test(response.url()));
     await page.getByRole("button", { name: "Search images" }).click();
-    expect((await (await regionalResponse).json()).regional.matches[0].asset_id).toBe(regionalAsset);
+    const accepted = await regionalAccepted;
+    expect(accepted.status()).toBe(202);
+    expect(new URL(accepted.url()).searchParams.get("async")).toBe("true");
+    const regionalJobPath = (await accepted.json()).status_url;
+    expect(accepted.headers().location).toBe(regionalJobPath);
+    const eventStream = await regionalEvents;
+    expect(new URL(eventStream.url()).pathname).toBe(regionalJobPath + "/events");
+    expect(eventStream.headers()["content-type"]).toContain("text/event-stream");
+    const completed = await regionalResult;
+    expect(new URL(completed.url()).pathname).toBe(regionalJobPath);
+    expect(await completed.json()).toMatchObject({
+      state: "finished",
+      result: { regional: { matches: [{ asset_id: regionalAsset }] } },
+    });
     await expect(page.getByText("1 verified region", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Compare with query" }).click();
     await expect(comparison.getByText("Indexed image · verified region")).toBeVisible();
@@ -296,16 +314,14 @@ test("searches the CLI index, pages observations, resumes ingest, and creates a 
     const unrelatedChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Replace image" }).click();
     await (await unrelatedChooser).setFiles({ name: "unrelated.png", mimeType: "image/png", buffer: unrelated });
-    const unrelatedResponse = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return url.pathname === "/v1/search"
-        && url.searchParams.get("intent") === "partial"
-        && url.searchParams.get("collection") === "default";
-    });
+    const unrelatedResponse = page.waitForResponse((response) => /\/v1\/search\/\d+$/.test(response.url()));
     await page.getByRole("button", { name: "Search images" }).click();
     const rejected = await unrelatedResponse;
     expect(rejected.ok()).toBe(true);
-    expect((await rejected.json()).regional).toMatchObject({ status: "no_verified_match", matches: [] });
+    expect(await rejected.json()).toMatchObject({
+      state: "finished",
+      result: { collection: "default", regional: { status: "no_verified_match", matches: [] } },
+    });
     await expect(page.getByText("No verified regions in default.")).toBeVisible();
 
     await page.getByRole("button", { name: "Jobs", exact: true }).click();

@@ -7,16 +7,18 @@ import {
   type MultiSearchResult,
   type RegionalAlignment,
   type RegionalMatch,
+  type SearchProgress,
   type SearchResult,
 } from "./api";
 
 interface ResultsProps {
   result: SearchResult | MultiSearchResult | undefined;
   busy: boolean;
+  progress: SearchProgress | undefined;
   queryPreview: string | undefined;
 }
 
-export function Results({ result, busy, queryPreview }: ResultsProps) {
+export function Results({ result, busy, progress, queryPreview }: ResultsProps) {
   const [selection, setSelection] = useState<{ result: SearchResult; assetId: string }>();
   const single = result && "matches" in result ? result : undefined;
   const grouped = result && "groups" in result ? result : undefined;
@@ -43,12 +45,12 @@ export function Results({ result, busy, queryPreview }: ResultsProps) {
   }
 
   return (
-    <section className="results" aria-labelledby="results-heading" aria-busy={busy}>
+    <section className="results" aria-labelledby="results-heading">
       <div className="results-header">
         <h2 id="results-heading">Results</h2>
         {result && <span>{Math.round(result.elapsed_ms).toLocaleString()} ms</span>}
       </div>
-      {busy && <p className="result-status" role="status">Searching the index…</p>}
+      {busy && <p className="result-status" role="status">{progress === "queued" ? "Regional search queued…" : progress === "running" ? "Checking for matching regions…" : "Searching the index…"}</p>}
       {!busy && !result && <p className="result-status">Search results will appear here.</p>}
       {result && (
         <>
