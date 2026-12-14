@@ -42,6 +42,10 @@ availability. Use **Refresh models** after changing the registry through the CLI
 Open **Collections** to create a new collection or choose one to search.
 The collection list refreshes after a successful creation.
 
+Open **Occurrence history** on a match to see when matching files were recorded in the
+selected collection. Use **Load more observations** to continue. If the index
+changes while the list is open, reload the history for the latest observations.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.
