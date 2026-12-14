@@ -13,6 +13,8 @@ export type RegionalAlignment = components["schemas"]["RegionalAlignment"];
 export type SearchProgress = Extract<SearchJob["state"], "queued" | "running">;
 
 type Routes = paths;
+type IngestSubmission = Routes["/v1/ingest"]["post"]["requestBody"]["content"]["application/json"];
+type IngestAccepted = components["schemas"]["IngestAccepted"];
 type Collections = Routes["/v1/collections"]["get"]["responses"][200]["content"]["application/json"];
 type CollectionInput = Routes["/v1/collections"]["post"]["requestBody"]["content"]["application/json"];
 type CollectionCreation = components["schemas"]["CollectionCreation"];
@@ -156,6 +158,15 @@ export function searchImages(
   images.forEach((image) => body.append("image", image));
   const query = new URLSearchParams({ intent, collection, limit: String(limit), combine: combination });
   return request<MultiSearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+}
+
+export function submitIngestManifest(input: IngestSubmission, signal: AbortSignal): Promise<IngestAccepted> {
+  return request<IngestAccepted>("/v1/ingest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
 }
 
 export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {
