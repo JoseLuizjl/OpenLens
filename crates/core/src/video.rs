@@ -17,6 +17,7 @@ use manifest::{MAX_SAMPLE_FRAMES, SampledVideo, check_dimensions, positive_pair}
 
 pub(crate) const VIDEO_SCHEMA_VERSION: i64 = 6;
 pub use clip::{ClipMatch, ClipSearch};
+pub(crate) use index::verify;
 pub use index::{VideoFrameMatch, VideoIngest, VideoSearch};
 
 const MAX_INTERVAL_SECONDS: u32 = 60;
