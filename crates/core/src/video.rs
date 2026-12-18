@@ -3,6 +3,7 @@ mod index;
 mod labels;
 mod manifest;
 mod process;
+mod similar;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ pub(crate) use index::verify;
 pub use index::{VideoFrameMatch, VideoIngest, VideoSearch};
 pub(crate) use labels::VIDEO_LABEL_SCHEMA_VERSION;
 pub use labels::VideoLabels;
+pub(crate) use similar::VIDEO_FINGERPRINT_SCHEMA_VERSION;
 
 const MAX_INTERVAL_SECONDS: u32 = 60;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -71,6 +73,15 @@ impl VideoTools {
     }
 
     fn sample(&self, source: &Path, interval_seconds: u32) -> Result<SampledVideo> {
+        self.sample_outputs(source, interval_seconds, None)
+    }
+
+    fn sample_outputs(
+        &self,
+        source: &Path,
+        interval_seconds: u32,
+        thumbnails: Option<&Path>,
+    ) -> Result<SampledVideo> {
         if interval_seconds > MAX_INTERVAL_SECONDS {
             return Err(Error::InvalidInput(format!(
                 "video frame interval must be at most {MAX_INTERVAL_SECONDS} seconds"
@@ -86,16 +97,28 @@ impl VideoTools {
             .arg("-max_pixels")
             .arg(MAX_PIXELS.to_string())
             .arg("-i")
-            .arg(source)
-            .args(["-map", "0:V:0"]);
-        if interval_seconds > 0 {
-            command.arg("-vf").arg(format!(
-                "select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,{interval_seconds})"
-            ));
+            .arg(source);
+        let sampler = if interval_seconds > 0 {
+            format!("select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,{interval_seconds})")
+        } else {
+            "null".into()
+        };
+        if thumbnails.is_some() {
+            let side = similar::THUMBNAIL_SIDE;
+            command
+                .args(["-filter_complex_threads", "1", "-filter_complex"])
+                .arg(format!(
+                    "[0:V:0]{sampler},split[reference][preview];\
+                     [preview]scale={side}:{side}:flags=area,format=gray[thumbnail]"
+                ))
+                .args(["-map", "[reference]"]);
+        } else {
+            command.args(["-map", "0:V:0", "-vf"]).arg(sampler);
         }
+        let frame_limit = (MAX_SAMPLE_FRAMES + 1).to_string();
         command
             .arg("-frames:v")
-            .arg((MAX_SAMPLE_FRAMES + 1).to_string())
+            .arg(&frame_limit)
             .arg("-enc_time_base")
             .arg(format!("{numerator}/{denominator}"))
             .args([
@@ -118,6 +141,26 @@ impl VideoTools {
                 "sha256",
                 "pipe:1",
             ]);
+        if let Some(path) = thumbnails {
+            command
+                .args(["-map", "[thumbnail]", "-frames:v"])
+                .arg(frame_limit)
+                .args([
+                    "-fps_mode",
+                    "passthrough",
+                    "-avoid_negative_ts",
+                    "disabled",
+                    "-c:v",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "gray",
+                    "-threads:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                ])
+                .arg(path);
+        }
         let output = process::run(&mut command, DECODE_TIMEOUT, FRAME_MANIFEST_LIMIT)?;
         let manifest = std::str::from_utf8(&output)
             .map_err(|_| Error::InvalidInput("FFmpeg frame metadata is not UTF-8".into()))?;

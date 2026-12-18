@@ -584,10 +584,12 @@ export interface components {
             /** @constant */
             intent: "movie";
             /** @enum {string} */
-            status: "match" | "no_match";
+            status: "match" | "no_match" | "partial";
             collection: string;
             generation: number;
             matches: components["schemas"]["VideoFrameMatch"][];
+            related: components["schemas"]["VideoFrameMatch"][];
+            degraded_capabilities: ("video_fingerprints_missing" | "video_fingerprint_scan_limit")[];
             elapsed_ms: number;
         };
         VideoFrameMatch: {
@@ -601,9 +603,14 @@ export interface components {
             time_base_numerator: number;
             time_base_denominator: number;
             timestamp_seconds: number;
-            /** @constant */
-            verification: "exact_decoded_rgba8";
+            /** @enum {string} */
+            verification: "exact_decoded_rgba8" | "unverified";
             confidence: number | null;
+            scores?: {
+                pdq_hamming: number;
+                phash_hamming: number;
+                dhash_hamming: number;
+            };
         };
         SearchResult: {
             /** @constant */

@@ -139,9 +139,13 @@ openlens --index ./data --offline search ./screenshot.png --intent movie --colle
 Video ingest supports MP4, MKV, and WebM. It samples approximately once per
 second by default. Set `--frame-interval-seconds 0` to sample every frame. Ingest
 allows up to 20,000 sampled frames and ten minutes of decoding per file.
-Search compares decoded 8-bit RGBA pixels to the indexed samples. Results
-include the stream PTS and time base, plus the time from the first displayed
-frame. A video with repeated pixels can return multiple timestamps.
+Search first compares decoded 8-bit RGBA pixels to the indexed samples.
+When an exact frame is unavailable, frame fingerprints can suggest timestamps
+for resized or recompressed screenshots. These suggestions appear as unverified
+similar frames. Results include the original stream PTS and time base, plus
+the time from the first sampled frame. A video with repeated pixels can return
+multiple timestamps. Re-run the same video ingest command to add fingerprints
+to older video indexes.
 Use `--season`, `--episode`, and `--edition` to label a reference. Season zero
 is valid for specials. Search results include the supplied labels alongside the
 timestamp in that exact reference. Re-index the path with the labels you want

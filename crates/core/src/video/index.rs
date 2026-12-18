@@ -2,17 +2,20 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::Instant;
 
-use image::DynamicImage;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use image::{DynamicImage, RgbaImage};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::index::{advance, require_collection, schema_version};
 use crate::media::{decode, read_image_bytes};
+use crate::perceptual::BinaryDistances;
 use crate::search::validate_occurrence_limit;
 use crate::{Error, Index, Result, SearchStatus};
 
-use super::{VIDEO_SCHEMA_VERSION, VideoLabels, VideoTools};
+use super::{
+    VIDEO_FINGERPRINT_SCHEMA_VERSION, VIDEO_SCHEMA_VERSION, VideoLabels, VideoTools, similar,
+};
 
 #[derive(Debug, Serialize)]
 pub struct VideoIngest {
@@ -29,6 +32,8 @@ pub struct VideoSearch {
     pub collection: String,
     pub generation: i64,
     pub matches: Vec<VideoFrameMatch>,
+    pub related: Vec<VideoFrameMatch>,
+    pub degraded_capabilities: Vec<&'static str>,
     pub elapsed_ms: f64,
 }
 
@@ -45,6 +50,8 @@ pub struct VideoFrameMatch {
     pub timestamp_seconds: f64,
     pub verification: &'static str,
     pub confidence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scores: Option<BinaryDistances>,
 }
 
 impl Index {
@@ -110,7 +117,10 @@ impl Index {
             return Ok(report);
         }
 
-        let video = tools.sample(&root, interval_seconds)?;
+        let similar::IndexedFrames {
+            video,
+            fingerprints,
+        } = tools.sample_indexed(&root, interval_seconds)?;
         if source_digest(&root)? != digest {
             return Err(Error::InvalidInput("video changed during ingest".into()));
         }
@@ -135,15 +145,16 @@ impl Index {
         let id: i64 = transaction.query_row(
             "INSERT INTO indexed_videos (
                 collection, path, title, byte_hash, width, height, time_base_numerator,
-                time_base_denominator, first_pts, interval_seconds, sample_count, season, episode, edition
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                time_base_denominator, first_pts, interval_seconds, sample_count, season, episode,
+                edition, has_frame_fingerprints
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)
              ON CONFLICT (collection, path) DO UPDATE SET
                 title = excluded.title, byte_hash = excluded.byte_hash, width = excluded.width,
                 height = excluded.height, time_base_numerator = excluded.time_base_numerator,
                 time_base_denominator = excluded.time_base_denominator,
                 first_pts = excluded.first_pts, interval_seconds = excluded.interval_seconds,
                 sample_count = excluded.sample_count, season = excluded.season,
-                episode = excluded.episode, edition = excluded.edition
+                episode = excluded.episode, edition = excluded.edition, has_frame_fingerprints = 1
              RETURNING id",
             params![
                 collection,
@@ -168,8 +179,22 @@ impl Index {
             let mut insert = transaction.prepare(
                 "INSERT INTO video_frames (video_id, pts, pixel_sha256) VALUES (?1, ?2, ?3)",
             )?;
-            for frame in video.frames {
+            let mut insert_fingerprint = transaction
+                .prepare("INSERT INTO video_frame_fingerprints VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+            for (frame, fingerprint) in video.frames.into_iter().zip(fingerprints) {
                 insert.execute(params![id, frame.pts, frame.pixel_sha256.as_slice()])?;
+                if let Some(fingerprint) = fingerprint
+                    && let Some(pdq) = fingerprint.usable_pdq()
+                {
+                    insert_fingerprint.execute(params![
+                        id,
+                        frame.pts,
+                        pdq.codes[0].as_slice(),
+                        pdq.quality,
+                        fingerprint.phash.as_slice(),
+                        fingerprint.dhash.as_slice(),
+                    ])?;
+                }
             }
         }
         advance(&transaction)?;
@@ -239,45 +264,106 @@ impl Index {
                     pixels.height(),
                     limit
                 ],
-                |row| {
-                    let byte_hash: [u8; 32] = row.get(0)?;
-                    let pts: i64 = row.get(3)?;
-                    let time_base_numerator: u32 = row.get(4)?;
-                    let time_base_denominator: u32 = row.get(5)?;
-                    let first_pts: i64 = row.get(6)?;
-                    let relative_pts = i128::from(pts) - i128::from(first_pts);
-                    Ok(VideoFrameMatch {
-                        video_id: blake3::Hash::from_bytes(byte_hash).to_hex().to_string(),
-                        path: row.get(1)?,
-                        title: row.get(2)?,
-                        labels: VideoLabels::read(row, 7)?,
-                        pts,
-                        time_base_numerator,
-                        time_base_denominator,
-                        timestamp_seconds: relative_pts as f64 * f64::from(time_base_numerator)
-                            / f64::from(time_base_denominator),
-                        verification: "exact_decoded_rgba8",
-                        confidence: None,
-                    })
-                },
+                |row| frame_result(row, None),
             )?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let (related, degraded_capabilities) = if matches.is_empty() {
+            find_related(&snapshot, version, collection, pixels, limit)?
+        } else {
+            (Vec::new(), Vec::new())
         };
         snapshot.commit()?;
         Ok(VideoSearch {
             schema_version: "1.0",
             intent: "movie",
-            status: if matches.is_empty() {
-                SearchStatus::NoMatch
-            } else {
+            status: if !matches.is_empty() {
                 SearchStatus::Match
+            } else if !related.is_empty() || !degraded_capabilities.is_empty() {
+                SearchStatus::Partial
+            } else {
+                SearchStatus::NoMatch
             },
             collection: collection.into(),
             generation,
             matches,
+            related,
+            degraded_capabilities,
             elapsed_ms: start.elapsed().as_secs_f64() * 1_000.0,
         })
     }
+}
+
+fn find_related(
+    connection: &Connection,
+    version: i64,
+    collection: &str,
+    pixels: RgbaImage,
+    limit: u32,
+) -> Result<(Vec<VideoFrameMatch>, Vec<&'static str>)> {
+    let mut degraded = Vec::new();
+    let indexed = version >= VIDEO_FINGERPRINT_SCHEMA_VERSION;
+    let missing_query = if indexed {
+        "SELECT EXISTS(SELECT 1 FROM indexed_videos WHERE collection = ?1 AND has_frame_fingerprints = 0)"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM indexed_videos WHERE collection = ?1)"
+    };
+    if connection.query_row(missing_query, [collection], |row| row.get::<_, bool>(0))? {
+        degraded.push("video_fingerprints_missing");
+    }
+    if !indexed {
+        return Ok((Vec::new(), degraded));
+    }
+
+    let (ranked, truncated) = similar::find(connection, collection, pixels, limit)?;
+    if truncated {
+        degraded.push("video_fingerprint_scan_limit");
+    }
+    let labels = VideoLabels::columns(version);
+    let mut lookup = connection.prepare(&format!(
+        "SELECT v.byte_hash, v.path, v.title, ?2, v.time_base_numerator,
+                v.time_base_denominator, v.first_pts, {labels}
+           FROM indexed_videos v WHERE v.id = ?1"
+    ))?;
+    let related = ranked
+        .into_iter()
+        .map(|candidate| {
+            lookup.query_row(params![candidate.video_id, candidate.pts], |row| {
+                frame_result(row, Some(candidate.scores))
+            })
+        })
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((related, degraded))
+}
+
+fn frame_result(
+    row: &Row<'_>,
+    scores: Option<BinaryDistances>,
+) -> rusqlite::Result<VideoFrameMatch> {
+    let byte_hash: [u8; 32] = row.get(0)?;
+    let pts: i64 = row.get(3)?;
+    let time_base_numerator: u32 = row.get(4)?;
+    let time_base_denominator: u32 = row.get(5)?;
+    let first_pts: i64 = row.get(6)?;
+    let relative_pts = i128::from(pts) - i128::from(first_pts);
+    Ok(VideoFrameMatch {
+        video_id: blake3::Hash::from_bytes(byte_hash).to_hex().to_string(),
+        path: row.get(1)?,
+        title: row.get(2)?,
+        labels: VideoLabels::read(row, 7)?,
+        pts,
+        time_base_numerator,
+        time_base_denominator,
+        timestamp_seconds: relative_pts as f64 * f64::from(time_base_numerator)
+            / f64::from(time_base_denominator),
+        verification: if scores.is_some() {
+            "unverified"
+        } else {
+            "exact_decoded_rgba8"
+        },
+        confidence: None,
+        scores,
+    })
 }
 
 pub(crate) fn verify(connection: &Connection) -> Result<()> {
@@ -322,7 +408,8 @@ fn existing(
         .query_row(
             "SELECT sample_count FROM indexed_videos
              WHERE collection = ?1 AND path = ?2 AND title = ?3 AND interval_seconds = ?4
-               AND byte_hash = ?5 AND season IS ?6 AND episode IS ?7 AND edition IS ?8",
+               AND byte_hash = ?5 AND season IS ?6 AND episode IS ?7 AND edition IS ?8
+               AND has_frame_fingerprints = 1",
             params![
                 collection,
                 path,

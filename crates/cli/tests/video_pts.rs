@@ -39,6 +39,7 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     let index = temp.path().join("index");
     let video = temp.path().join("original edition.mkv");
     let screenshot = temp.path().join("screenshot.png");
+    let resized = temp.path().join("resized.jpg");
     let replacement = temp.path().join("replacement.mkv");
 
     run(Command::new(&ffmpeg)
@@ -97,6 +98,11 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
             "rgba",
         ])
         .arg(&screenshot));
+    run(Command::new(&ffmpeg)
+        .args(["-hide_banner", "-v", "error", "-nostdin", "-i"])
+        .arg(&screenshot)
+        .args(["-vf", "scale=144:100", "-frames:v", "1", "-threads:v", "1"])
+        .arg(&resized));
 
     cli(&index, &["init"]);
     cli(&index, &["collection", "create", "cinema"]);
@@ -163,8 +169,35 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     assert_eq!(hit["timestamp_seconds"], 1.1);
     assert_eq!(hit["verification"], "exact_decoded_rgba8");
     assert!(hit["confidence"].is_null());
+    assert!(result["related"].as_array().unwrap().is_empty());
+    let resized_result = cli(
+        &index,
+        &[
+            "search",
+            resized.to_str().unwrap(),
+            "--intent",
+            "movie",
+            "--collection",
+            "cinema",
+        ],
+    );
+    assert_eq!(resized_result["status"], "partial", "{resized_result}");
+    assert!(resized_result["matches"].as_array().unwrap().is_empty());
+    assert!(
+        resized_result["related"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|frame| {
+                frame["pts"] == 1100
+                    && frame["verification"] == "unverified"
+                    && frame["confidence"].is_null()
+                    && frame["scores"]["pdq_hamming"].is_number()
+            }),
+        "{resized_result}"
+    );
     #[cfg(feature = "daemon")]
-    assert_daemon_video_screenshot(&index, &screenshot, &result);
+    assert_daemon_video_screenshot(&index, &screenshot, &result, &resized, &resized_result);
     let backup = index.with_file_name("video-backup");
     let restored = index.with_file_name("restored-video-index");
     let exported = cli(&index, &["index", "export", backup.to_str().unwrap()]);
@@ -308,7 +341,13 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
 }
 
 #[cfg(feature = "daemon")]
-fn assert_daemon_video_screenshot(index: &Path, screenshot: &Path, expected: &Value) {
+fn assert_daemon_video_screenshot(
+    index: &Path,
+    screenshot: &Path,
+    expected: &Value,
+    resized: &Path,
+    resized_expected: &Value,
+) {
     let (_daemon, address) = loopback::serve(index);
     let host = address.to_string();
     let body = loopback::upload(&std::fs::read(screenshot).unwrap());
@@ -324,6 +363,26 @@ fn assert_daemon_video_screenshot(index: &Path, screenshot: &Path, expected: &Va
     let mut hit = expected["matches"][0].clone();
     hit.as_object_mut().unwrap().remove("path").unwrap();
     assert_eq!(matched["matches"], serde_json::json!([hit]));
+    assert_eq!(matched["related"], serde_json::json!([]));
+
+    let resized_body = loopback::upload(&std::fs::read(resized).unwrap());
+    let (status, resized_result) = loopback::request(
+        address,
+        &host,
+        "POST",
+        "/v1/search?intent=movie&collection=cinema",
+        headers,
+        &resized_body,
+    );
+    assert_eq!(status, 200);
+    let resized_result: Value = serde_json::from_slice(&resized_result).unwrap();
+    assert_eq!(resized_result["status"], "partial");
+    assert_eq!(resized_result["matches"], serde_json::json!([]));
+    let mut expected_related = resized_expected["related"].clone();
+    for hit in expected_related.as_array_mut().unwrap() {
+        hit.as_object_mut().unwrap().remove("path").unwrap();
+    }
+    assert_eq!(resized_result["related"], expected_related);
 
     let (status, no_match) = post("/v1/search?intent=movie&collection=default");
     assert_eq!(status, 200);
