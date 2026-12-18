@@ -16,7 +16,6 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::ApiState;
 use crate::http_error::{ApiError, ErrorDetail};
-use crate::search::SearchPayload;
 
 const MAX_JOBS: usize = 16;
 const MAX_STREAMS: usize = 8;
@@ -42,7 +41,12 @@ impl Default for SearchJobs {
     }
 }
 
-struct Job {
+pub(crate) enum JobKind {
+    Image,
+    Batch,
+}
+
+pub(crate) struct Job {
     progress: watch::Sender<Progress>,
     removed: Notify,
 }
@@ -67,6 +71,8 @@ impl Phase {
 struct JobEvent {
     id: u64,
     state: Phase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rows_done: Option<u32>,
 }
 
 struct Progress {
@@ -76,28 +82,37 @@ struct Progress {
 }
 
 impl Progress {
-    fn new() -> Self {
+    fn new(kind: JobKind) -> Self {
         Self {
             events: vec![JobEvent {
                 id: 1,
                 state: Phase::Queued,
+                rows_done: match kind {
+                    JobKind::Image => None,
+                    JobKind::Batch => Some(0),
+                },
             }],
             result: None,
             error: None,
         }
     }
 
-    fn phase(&self) -> Phase {
-        self.events
+    fn latest(&self) -> JobEvent {
+        *self
+            .events
             .last()
             .expect("jobs always have an initial event")
-            .state
     }
 
-    fn record(&mut self, state: Phase) {
+    fn phase(&self) -> Phase {
+        self.latest().state
+    }
+
+    fn record(&mut self, state: Phase, rows_done: Option<u32>) {
         self.events.push(JobEvent {
             id: self.events.len() as u64 + 1,
             state,
+            rows_done,
         });
     }
 }
@@ -108,7 +123,7 @@ impl Job {
             if progress.phase() != Phase::Queued {
                 return false;
             }
-            progress.record(Phase::Running);
+            progress.record(Phase::Running, progress.latest().rows_done);
             true
         })
     }
@@ -121,15 +136,30 @@ impl Job {
             match result {
                 Ok(result) => {
                     progress.result = Some(result);
-                    progress.record(Phase::Finished);
+                    progress.record(Phase::Finished, progress.latest().rows_done);
                 }
                 Err(error) => {
                     progress.error = Some(error.detail());
-                    progress.record(Phase::Failed);
+                    progress.record(Phase::Failed, progress.latest().rows_done);
                 }
             }
             true
         });
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.progress.borrow().phase() == Phase::Cancelled
+    }
+
+    pub(crate) fn complete_row(&self) -> bool {
+        self.progress.send_if_modified(|progress| {
+            let latest = progress.latest();
+            let (Phase::Running, Some(rows_done)) = (latest.state, latest.rows_done) else {
+                return false;
+            };
+            progress.record(Phase::Running, Some(rows_done + 1));
+            true
+        })
     }
 
     fn cancel(&self) -> bool {
@@ -137,14 +167,14 @@ impl Job {
             if progress.phase().is_terminal() {
                 return false;
             }
-            progress.record(Phase::Cancelled);
+            progress.record(Phase::Cancelled, progress.latest().rows_done);
             true
         })
     }
 }
 
 impl SearchJobs {
-    fn insert(&self) -> Result<(u64, Arc<Job>), ApiError> {
+    fn insert(&self, kind: JobKind) -> Result<(u64, Arc<Job>), ApiError> {
         let mut registry = self
             .registry
             .lock()
@@ -166,7 +196,7 @@ impl SearchJobs {
             .checked_add(1)
             .ok_or_else(ApiError::index_unavailable)?;
         let job = Arc::new(Job {
-            progress: watch::Sender::new(Progress::new()),
+            progress: watch::Sender::new(Progress::new(kind)),
             removed: Notify::new(),
         });
         registry.last_id = id;
@@ -210,12 +240,13 @@ struct Accepted {
     status_url: String,
 }
 
-pub(crate) fn submit(
+pub(crate) fn submit<R: Serialize>(
     state: ApiState,
     slot: OwnedSemaphorePermit,
-    search: impl FnOnce(&mut Index) -> Result<SearchPayload, ApiError> + Send + 'static,
+    kind: JobKind,
+    search: impl FnOnce(&mut Index, &Job) -> Result<R, ApiError> + Send + 'static,
 ) -> Result<Response, ApiError> {
-    let (id, job) = state.search_jobs.insert()?;
+    let (id, job) = state.search_jobs.insert(kind)?;
     let jobs = Arc::clone(&state.search_jobs);
     let worker = Arc::clone(&job);
     tokio::spawn(async move {
@@ -224,7 +255,7 @@ pub(crate) fn submit(
                 if !worker.start() {
                     return Ok(None);
                 }
-                let payload = search(index)?;
+                let payload = search(index, &worker)?;
                 let encoded =
                     serde_json::to_value(payload).map_err(|_| ApiError::index_unavailable())?;
                 Ok(Some(encoded))
@@ -255,6 +286,8 @@ pub(crate) fn submit(
 pub(crate) struct JobStatus {
     id: u64,
     state: Phase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rows_done: Option<u32>,
     result: Option<Value>,
     error: Option<ErrorDetail>,
 }
@@ -269,6 +302,7 @@ pub(crate) async fn status(
     Ok(Json(JobStatus {
         id,
         state: progress.phase(),
+        rows_done: progress.latest().rows_done,
         result: progress.result.clone(),
         error: progress.error,
     }))
@@ -366,10 +400,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn batch_cancellation_preserves_completed_rows_and_rejects_further_progress() {
+        let job = Job {
+            progress: watch::Sender::new(Progress::new(JobKind::Batch)),
+            removed: Notify::new(),
+        };
+        assert!(job.start());
+        assert!(job.complete_row());
+        assert!(job.cancel());
+        assert!(job.is_cancelled());
+        assert!(!job.complete_row());
+        job.finish(Ok(serde_json::json!({"rows": []})));
+        let progress = job.progress.borrow();
+        assert_eq!(progress.phase(), Phase::Cancelled);
+        assert_eq!(progress.latest().rows_done, Some(1));
+        assert!(progress.result.is_none());
+    }
+
+    #[test]
     fn cancellation_prevents_start_or_publishing_a_late_result() {
         for running in [false, true] {
             let job = Job {
-                progress: watch::Sender::new(Progress::new()),
+                progress: watch::Sender::new(Progress::new(JobKind::Image)),
                 removed: Notify::new(),
             };
             if running {

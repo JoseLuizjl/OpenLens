@@ -29,6 +29,10 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn message(&self) -> &'static str {
+        self.message
+    }
+
     pub(crate) fn detail(&self) -> ErrorDetail {
         ErrorDetail {
             code: self.code,

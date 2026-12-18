@@ -13,6 +13,7 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use crate::ApiState;
 use crate::http_error::ApiError;
 use crate::jobs::{job_not_found, validate_id};
+use crate::local_path::validate_local_path;
 
 pub(crate) const MAX_SUBMISSION_BODY: usize = 64 * 1024;
 
@@ -96,12 +97,13 @@ async fn start(state: ApiState, request: Start) -> Result<Response, ApiError> {
 fn run(
     directory: &LocalPath,
     request: Start,
-    _slot: OwnedSemaphorePermit,
+    slot: OwnedSemaphorePermit,
     notify: oneshot::Sender<Result<i64, ApiError>>,
 ) {
     let mut index = match Index::open(directory) {
         Ok(index) => index,
         Err(_) => {
+            drop(slot);
             let _ = notify.send(Err(ApiError::index_unavailable()));
             return;
         }
@@ -118,6 +120,7 @@ fn run(
                     Error::InvalidInput(_) | Error::Io { .. } => invalid_manifest(),
                     _ => ApiError::index_unavailable(),
                 };
+                drop(slot);
                 let _ = notify.send(Err(result));
                 return;
             }
@@ -127,6 +130,8 @@ fn run(
     let (worker, saved) = match begin(&mut index, id) {
         Ok(lease) => lease,
         Err(error) => {
+            // A rejected startup must release the worker before returning to the client.
+            drop(slot);
             if submitted {
                 // The durable job is available even if another process claimed it first.
                 let _ = notify.send(Ok(id));
@@ -147,25 +152,6 @@ fn run(
         .is_err()
     {
         eprintln!("Ingest job {id} was interrupted");
-    }
-}
-
-fn validate_local_path(path: &LocalPath) -> openlens_core::Result<()> {
-    #[cfg(windows)]
-    let local = matches!(
-        path.components().next(),
-        Some(std::path::Component::Prefix(prefix))
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
-    );
-    #[cfg(not(windows))]
-    let local = !path.as_os_str().to_string_lossy().starts_with("//");
-
-    if path.is_absolute() && local {
-        Ok(())
-    } else {
-        Err(Error::InvalidInput(
-            "daemon ingest requires an absolute local filesystem path".into(),
-        ))
     }
 }
 

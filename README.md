@@ -148,8 +148,12 @@ Clip search accepts files up to 1 GiB and considers up to 512 evenly spaced quer
 frames. It requires at least three distinct decoded frames with increasing
 timestamps and a consistent time offset. Results give the timestamps of the
 first and last observed matches in the indexed video, their original PTS values,
-and the number of aligned frames. The baseline supports trimming and lossless
-re-encoding that preserves decoded pixels.
+and the number of aligned frames. Clip search supports trimming and lossless
+re-encoding that preserves decoded pixels. It also verifies constant playback
+rate changes from 0.5× to 2× when at least four distinct decoded frames support
+the same timing. JSON reports the indexed seconds per query second in
+`reference_seconds_per_query_second`, alongside the time offset and largest
+residual on the verified frames.
 
 
 ## Reconcile local collections

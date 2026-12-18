@@ -1,10 +1,13 @@
 mod asset_occurrences;
 mod http_error;
+mod ingest_results;
 mod ingest_resume;
 mod jobs;
+mod local_path;
 mod movie_search;
 mod preview;
 mod search;
+mod search_batch;
 mod search_jobs;
 mod static_site;
 
@@ -84,6 +87,7 @@ pub fn run(
                     .layer(DefaultBodyLimit::max(MAX_COLLECTION_BODY)),
             )
             .route("/v1/index/stats", get(index_stats))
+            .route("/v1/index/verify", post(verify_index))
             .route(
                 "/v1/ingest",
                 post(ingest_resume::submit)
@@ -91,10 +95,16 @@ pub fn run(
             )
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
+            .route("/v1/jobs/{id}/results", get(ingest_results::list))
             .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
             .route("/v1/assets/{id}/occurrences", get(asset_occurrences::list))
             .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
+            .route(
+                "/v1/search/batch",
+                post(search_batch::submit)
+                    .layer(DefaultBodyLimit::max(search_batch::MAX_REQUEST_BODY)),
+            )
             .route(
                 "/v1/search/{id}",
                 get(search_jobs::status).delete(search_jobs::delete),
@@ -336,6 +346,27 @@ async fn index_stats(State(state): State<ApiState>) -> Result<Json<IndexStats>, 
     state
         .index(state.reserve()?, |index| {
             index.stats().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+#[derive(Serialize)]
+struct IndexIntegrity {
+    integrity: &'static str,
+}
+
+async fn verify_index(State(state): State<ApiState>) -> Result<Json<IndexIntegrity>, ApiError> {
+    state
+        .index(state.reserve()?, |index| {
+            index.verify().map_err(|error| match error {
+                openlens_core::Error::InvalidIndex(_) => ApiError::new(
+                    StatusCode::CONFLICT,
+                    "index_integrity_failed",
+                    "The index failed verification. Run openlens index verify for local diagnostics.",
+                ),
+                error => ApiError::index(error),
+            })?;
+            Ok(Json(IndexIntegrity { integrity: "ok" }))
         })
         .await
 }

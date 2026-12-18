@@ -36,6 +36,9 @@ failures. Enter the absolute manifest path on the machine running OpenLens and
 choose the target collection. The browser can request cancellation or resume a
 stopped job from its last saved row. From the terminal, submit a manifest with `openlens index add --manifest FILE --job`.
 
+Open **Row results** on a job to inspect processed manifest rows. Use **Next
+rows** and **Previous rows** to navigate the saved outcomes.
+
 Open **Collections** to create a new collection or choose one to search.
 The collection list refreshes after a successful creation.
 

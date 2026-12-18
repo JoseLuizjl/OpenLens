@@ -28,6 +28,13 @@ for a new name, or `200` with `created: false` for an existing one.
 curl -H 'Content-Type: application/json' -d '{"name":"photos"}' http://127.0.0.1:8080/v1/collections
 ```
 
+Run the index integrity check with a bodyless local request. It checks SQLite
+integrity, foreign keys and the indexed feature segments within a consistent
+database snapshot. The call waits for the read-only check and returns
+HTTP 200 with `{"integrity":"ok"}` on success. If verification reports an
+inconsistency, HTTP 409 provides a redacted error. Run `openlens index verify`
+for diagnostics in the local terminal.
+
 For crop and collage queries, build with `--features daemon,regions` and index the
 collection with `openlens index add --regions`. Check that `/v1/capabilities`
 advertises `partial`, then submit the crop to the same search endpoint.
@@ -99,11 +106,31 @@ listener. Browser calls use the same origin as the server. HTTP responses
 avoid caches, and the API exposes display names in place of filesystem paths.
 Network acquisition is disabled for this API.
 
+Submit a local batch to `POST /v1/search/batch` with an absolute JSONL
+manifest path. Each row supplies `image` and may override the collection,
+intent, or limit. Relative image paths resolve from the manifest directory.
+The submission body can contain up to 16 KiB. A manifest may contain up to
+64 rows and 1 MiB. Exact and copy intents are supported.
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"manifest":"/home/me/queries.jsonl","intent":"copy"}' http://127.0.0.1:8080/v1/search/batch
+```
+
+The search status and event endpoints report `rows_done` as each batch row
+finishes. The final result includes ordered rows and a count of errors or
+partially evaluated rows. Each successful row includes the collection and
+generation it searched. Cancellation stops at the next row boundary.
+
 ## Manifest ingest jobs
 
 Use `GET /v1/jobs` to list local manifest jobs and `GET /v1/jobs/{id}` for
 progress on a job from `openlens index add --manifest … --job`. Each summary
 includes the state, completed and failed row counts, and last update time.
+
+Use `GET /v1/jobs/{id}/results?limit=20` to read saved row outcomes in manifest line order.
+Pass `next_after` as `after` to continue. The response includes indexed, unchanged,
+skipped, and failed file counts when the worker produced an ingest report.
+For complete local error details, use `openlens jobs results ID`.
 
 Send `POST /v1/jobs/{id}/cancel` to request a stop before the next manifest row.
 Send `POST /v1/jobs/{id}/resume` to continue a cancelled or interrupted job.

@@ -343,7 +343,11 @@ test("searches images, pages observations, and submits and resumes ingest", asyn
     const submittedImage = resolve(inputDirectory, "nested", "job-submitted.png");
     await mkdir(dirname(submittedImage), { recursive: true });
     await writeFile(submittedImage, absent);
-    await writeFile(submittedManifest, JSON.stringify({ path: "submit-input" }) + "\n");
+    await writeFile(submittedManifest, [
+      JSON.stringify({ path: "submit-input" }),
+      JSON.stringify({ private_manifest_field: "sensitive-looking-fixture" }),
+      "",
+    ].join("\n"));
 
     const nextSubmission = () => page.waitForResponse((response) =>
       new URL(response.url()).pathname === "/v1/ingest" && response.request().method() === "POST");
@@ -369,7 +373,19 @@ test("searches images, pages observations, and submits and resumes ingest", asyn
     await expect(manifestInput).toHaveValue("");
     const submittedEntry = page.getByRole("article", { name: "Manifest job " + submittedJob.id });
     await expect(submittedEntry.getByRole("status")).toHaveText("Finished");
-    await expect(submittedEntry.getByText("1 row processed · 0 with errors")).toBeVisible();
+    await expect(submittedEntry.getByText("2 rows processed · 1 with errors")).toBeVisible();
+    const resultsResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/v1/jobs/" + submittedJob.id + "/results");
+    const summary = submittedEntry.getByText("Row results", { exact: true });
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    expect((await resultsResponse).status()).toBe(200);
+    const results = submittedEntry.getByRole("region", { name: "Ingest row results" });
+    await expect(results.getByText("Row 1 · Completed", { exact: true })).toBeVisible();
+    await expect(results.getByText("1 indexed · 0 unchanged · 0 skipped · 0 failed", { exact: true })).toBeVisible();
+    await expect(results.getByText("Row 2 · Failed", { exact: true })).toBeVisible();
+    await expect(results.getByText("openlens --index PATH jobs results " + submittedJob.id)).toBeVisible();
+    await expect(results).not.toContainText(/private_manifest_field|sensitive-looking-fixture|submit-input/);
     expect(JSON.parse(cli(["search", submittedImage, "--collection", "private"]))).toMatchObject({ status: "match" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("manifest-ingest.png"), fullPage: true });
