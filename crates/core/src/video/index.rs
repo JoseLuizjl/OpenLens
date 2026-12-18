@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::Instant;
 
+use image::DynamicImage;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -158,9 +159,27 @@ impl Index {
         collection: &str,
         limit: u32,
     ) -> Result<VideoSearch> {
+        self.search_movie_from(collection, limit, || decode(&read_image_bytes(image)?))
+    }
+
+    pub fn search_movie_bytes(
+        &mut self,
+        bytes: &[u8],
+        collection: &str,
+        limit: u32,
+    ) -> Result<VideoSearch> {
+        self.search_movie_from(collection, limit, || decode(bytes))
+    }
+
+    fn search_movie_from(
+        &mut self,
+        collection: &str,
+        limit: u32,
+        read_query: impl FnOnce() -> Result<DynamicImage>,
+    ) -> Result<VideoSearch> {
         validate_occurrence_limit(limit)?;
         let start = Instant::now();
-        let pixels = decode(&read_image_bytes(image)?)?.into_rgba8();
+        let pixels = read_query()?.into_rgba8();
         let digest: [u8; 32] = Sha256::digest(pixels.as_raw()).into();
         let snapshot = self.connection.transaction()?;
         if schema_version(&snapshot)? < VIDEO_SCHEMA_VERSION {

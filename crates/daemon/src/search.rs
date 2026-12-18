@@ -15,13 +15,14 @@ use openlens_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::http_error::ApiError;
+use crate::movie_search::MovieResult;
 use crate::{ApiState, MAX_UPLOAD_BYTES};
 
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const INTENTS: &[&str] = if cfg!(feature = "regions") {
-    &["exact", "copy", "partial"]
+    &["exact", "copy", "partial", "movie"]
 } else {
-    &["exact", "copy"]
+    &["exact", "copy", "movie"]
 };
 
 #[derive(Deserialize)]
@@ -30,6 +31,7 @@ enum SearchIntent {
     Exact,
     Copy,
     Partial,
+    Movie,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +66,7 @@ pub(crate) async fn search(
         ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_options",
-            "Use intent exact, copy, or partial, a collection name, a limit from 1 to 100, and an optional combination of union or intersection.",
+            "Use intent exact, copy, partial, or movie, a collection name, a limit from 1 to 100, and an optional combination of union or intersection.",
         )
     })?;
     if options.collection.len() > 64 || !(1..=100).contains(&options.limit) {
@@ -74,7 +76,9 @@ pub(crate) async fn search(
             "Use a collection name of at most 64 bytes and a limit from 1 to 100.",
         ));
     }
-    if matches!(options.intent, SearchIntent::Partial) && options.combine.is_some() {
+    if matches!(options.intent, SearchIntent::Partial | SearchIntent::Movie)
+        && options.combine.is_some()
+    {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_options",
@@ -103,7 +107,12 @@ pub(crate) async fn search(
     let background = options.background;
     let task = move |index: &mut Index| execute_search(index, options, &images);
     if background {
-        crate::search_jobs::submit(state, slot, task)
+        crate::search_jobs::submit(
+            state,
+            slot,
+            crate::search_jobs::JobKind::Image,
+            move |index, _| task(index),
+        )
     } else {
         state
             .index(slot, task)
@@ -120,6 +129,12 @@ fn execute_search(
     let intent = match options.intent {
         SearchIntent::Exact => ImageSearchIntent::Exact,
         SearchIntent::Copy => ImageSearchIntent::Copy,
+        SearchIntent::Movie => {
+            let result = index
+                .search_movie_bytes(&images[0], &options.collection, options.limit)
+                .map_err(ApiError::index)?;
+            return Ok(SearchPayload::Movie(result.into()));
+        }
         SearchIntent::Partial => {
             #[cfg(feature = "regions")]
             {
@@ -215,6 +230,7 @@ fn payload_too_large() -> ApiError {
 pub(crate) enum SearchPayload {
     Single(SearchResult),
     Multiple(MultiSearchResult),
+    Movie(MovieResult),
 }
 
 #[derive(Serialize)]

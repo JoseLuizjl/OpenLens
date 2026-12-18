@@ -14,6 +14,15 @@ pub struct IngestItem {
     pub recursive: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchItem<I> {
+    pub image: PathBuf,
+    pub collection: Option<String>,
+    pub intent: Option<I>,
+    pub limit: Option<u32>,
+}
+
 #[derive(Serialize)]
 pub struct Record<T> {
     pub line: u64,

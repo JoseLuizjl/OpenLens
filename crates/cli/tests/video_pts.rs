@@ -1,3 +1,7 @@
+#[cfg(feature = "daemon")]
+#[path = "support/loopback.rs"]
+mod loopback;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -136,6 +140,8 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     assert_eq!(hit["timestamp_seconds"], 1.1);
     assert_eq!(hit["verification"], "exact_decoded_rgba8");
     assert!(hit["confidence"].is_null());
+    #[cfg(feature = "daemon")]
+    assert_daemon_video_screenshot(&index, &screenshot, &result);
     let backup = index.with_file_name("video-backup");
     let restored = index.with_file_name("restored-video-index");
     let exported = cli(&index, &["index", "export", backup.to_str().unwrap()]);
@@ -244,4 +250,45 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
         );
     }
     cli(&index, &["index", "verify"]);
+}
+
+#[cfg(feature = "daemon")]
+fn assert_daemon_video_screenshot(index: &Path, screenshot: &Path, expected: &Value) {
+    let (_daemon, address) = loopback::serve(index);
+    let host = address.to_string();
+    let body = loopback::upload(&std::fs::read(screenshot).unwrap());
+    let headers = "Content-Type: multipart/form-data; boundary=openlens-boundary\r\n";
+    let post = |route| loopback::request(address, &host, "POST", route, headers, &body);
+    let (status, matched) = post("/v1/search?intent=movie&collection=cinema");
+    assert_eq!(status, 200);
+    let matched: Value = serde_json::from_slice(&matched).unwrap();
+    assert_eq!(matched["intent"], "movie");
+    assert_eq!(matched["status"], "match");
+    assert_eq!(matched["collection"], "cinema");
+    assert_eq!(matched["generation"], expected["generation"]);
+    let mut hit = expected["matches"][0].clone();
+    hit.as_object_mut().unwrap().remove("path").unwrap();
+    assert_eq!(matched["matches"], serde_json::json!([hit]));
+
+    let (status, no_match) = post("/v1/search?intent=movie&collection=default");
+    assert_eq!(status, 200);
+    let no_match: Value = serde_json::from_slice(&no_match).unwrap();
+    assert_eq!(no_match["status"], "no_match");
+    assert_eq!(no_match["matches"], serde_json::json!([]));
+    assert_eq!(post("/v1/search?intent=movie&combine=union").0, 400);
+
+    let (status, accepted) = post("/v1/search?intent=movie&collection=cinema&async=true");
+    assert_eq!(status, 202);
+    let accepted: Value = serde_json::from_slice(&accepted).unwrap();
+    let path = accepted["status_url"].as_str().unwrap();
+    let events = format!("{path}/events");
+    assert_eq!(
+        loopback::request(address, &host, "GET", &events, "", b"").0,
+        200
+    );
+    let (status, completed) = loopback::request(address, &host, "GET", path, "", b"");
+    assert_eq!(status, 200);
+    let completed: Value = serde_json::from_slice(&completed).unwrap();
+    assert_eq!(completed["state"], "finished");
+    assert_eq!(completed["result"]["matches"], matched["matches"]);
 }

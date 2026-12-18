@@ -36,6 +36,9 @@ failures. Enter the absolute manifest path on the machine running OpenLens and
 choose the target collection. The browser can request cancellation or resume a
 stopped job from its last saved row. From the terminal, submit a manifest with `openlens index add --manifest FILE --job`.
 
+Open **Row results** on a job to inspect processed manifest rows. Use **Next
+rows** and **Previous rows** to navigate the saved outcomes.
+
 Open **Models** to inspect the local revisions, licenses, providers, and artifact
 availability. Use **Refresh models** after changing the registry through the CLI.
 
@@ -45,6 +48,10 @@ The collection list refreshes after a successful creation.
 Open **Occurrence history** on a match to see when matching files were recorded in the
 selected collection. Use **Load more observations** to continue. If the index
 changes while the list is open, reload the history for the latest observations.
+
+Choose **Find video frame** to match a screenshot against frames indexed in the
+selected collection. Results show the title and timestamp. **Frame timing**
+opens the original presentation timestamp and time base.
 
 ## Verification
 
@@ -69,3 +76,11 @@ npm --prefix apps/web test
 
 For Playwright-managed Chromium, install it with `npx playwright install chromium`
 from `apps/web` and omit `OPENLENS_BROWSER_CHANNEL`.
+
+For the native video browser test, set OPENLENS_TEST_FFMPEG_DIR to the directory
+containing FFmpeg and FFprobe. Keep the same OPENLENS_WEB_CLI and browser
+settings.
+
+~~~sh
+npm --prefix apps/web run test:video
+~~~

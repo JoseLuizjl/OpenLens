@@ -1,10 +1,9 @@
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline";
+import { startTestDaemon } from "./daemon";
 import { expect, test, type Page } from "@playwright/test";
 
 const source = Buffer.from(
@@ -57,29 +56,9 @@ test("searches images and inspects observations, ingest jobs, and installed mode
   cli(["index", "add", original]);
   const expected = JSON.parse(cli(["search", original])).matches[0].asset_id;
 
-  const daemon = spawn(executable, [...common, "serve", "--port", "0", "--web-dir", resolve("dist")], {
-    stdio: ["ignore", "ignore", "pipe"],
-    windowsHide: true,
-  });
-  const closed = once(daemon, "close");
-  const lines = createInterface({ input: daemon.stderr });
-  const address = new Promise<string>((resolveAddress, reject) => {
-    const timeout = setTimeout(() => reject(new Error("The local daemon did not print its address.")), 15000);
-    lines.on("line", (line) => {
-      const prefix = "OpenLens listening at ";
-      if (line.startsWith(prefix)) {
-        clearTimeout(timeout);
-        resolveAddress(line.slice(prefix.length));
-      }
-    });
-    daemon.once("error", (error) => { clearTimeout(timeout); reject(error); });
-    daemon.once("close", (code) => {
-      clearTimeout(timeout);
-      reject(new Error("The local daemon exited during startup with code " + code + "."));
-    });
-  });
+  const daemon = startTestDaemon(executable, common);
   try {
-    await page.goto(await address);
+    await page.goto(await daemon.address);
     await expect(page.getByRole("heading", { name: "Image search" })).toBeVisible();
     await expect(page.getByText("Local index ready")).toBeVisible();
 
@@ -364,7 +343,11 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     const submittedImage = resolve(inputDirectory, "nested", "job-submitted.png");
     await mkdir(dirname(submittedImage), { recursive: true });
     await writeFile(submittedImage, absent);
-    await writeFile(submittedManifest, JSON.stringify({ path: "submit-input" }) + "\n");
+    await writeFile(submittedManifest, [
+      JSON.stringify({ path: "submit-input" }),
+      JSON.stringify({ private_manifest_field: "sensitive-looking-fixture" }),
+      "",
+    ].join("\n"));
 
     const nextSubmission = () => page.waitForResponse((response) =>
       new URL(response.url()).pathname === "/v1/ingest" && response.request().method() === "POST");
@@ -390,7 +373,19 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     await expect(manifestInput).toHaveValue("");
     const submittedEntry = page.getByRole("article", { name: "Manifest job " + submittedJob.id });
     await expect(submittedEntry.getByRole("status")).toHaveText("Finished");
-    await expect(submittedEntry.getByText("1 row processed · 0 with errors")).toBeVisible();
+    await expect(submittedEntry.getByText("2 rows processed · 1 with errors")).toBeVisible();
+    const resultsResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/v1/jobs/" + submittedJob.id + "/results");
+    const summary = submittedEntry.getByText("Row results", { exact: true });
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    expect((await resultsResponse).status()).toBe(200);
+    const results = submittedEntry.getByRole("region", { name: "Ingest row results" });
+    await expect(results.getByText("Row 1 · Completed", { exact: true })).toBeVisible();
+    await expect(results.getByText("1 indexed · 0 unchanged · 0 skipped · 0 failed", { exact: true })).toBeVisible();
+    await expect(results.getByText("Row 2 · Failed", { exact: true })).toBeVisible();
+    await expect(results.getByText("openlens --index PATH jobs results " + submittedJob.id)).toBeVisible();
+    await expect(results).not.toContainText(/private_manifest_field|sensitive-looking-fixture|submit-input/);
     expect(JSON.parse(cli(["search", submittedImage, "--collection", "private"]))).toMatchObject({ status: "match" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("manifest-ingest.png"), fullPage: true });
@@ -431,8 +426,6 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     await expect(collection).toHaveValue("browser-photos");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {
-    lines.close();
-    daemon.kill();
-    await closed;
+    await daemon.stop();
   }
 });

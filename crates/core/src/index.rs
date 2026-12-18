@@ -424,13 +424,13 @@ impl Index {
     }
 
     pub fn verify(&self) -> Result<()> {
+        let snapshot = self.connection.unchecked_transaction()?;
         let integrity: String =
-            self.connection
-                .pragma_query_value(None, "integrity_check", |row| row.get(0))?;
+            snapshot.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
         if integrity != "ok" {
             return Err(Error::InvalidIndex(integrity));
         }
-        let invalid: bool = self.connection.query_row(
+        let invalid: bool = snapshot.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
             [],
             |row| row.get(0),
@@ -440,9 +440,11 @@ impl Index {
                 "index contains inconsistent references".into(),
             ));
         }
-        vectors::verify(&self.connection, &self.directory)?;
-        crate::ann::verify(&self.connection, &self.directory)?;
-        regions::verify(&self.connection, &self.directory)
+        vectors::verify(&snapshot, &self.directory)?;
+        crate::ann::verify(&snapshot, &self.directory)?;
+        regions::verify(&snapshot, &self.directory)?;
+        snapshot.commit()?;
+        Ok(())
     }
 }
 

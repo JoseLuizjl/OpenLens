@@ -1,31 +1,14 @@
 #![cfg(feature = "daemon")]
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+#[path = "support/loopback.rs"]
+mod loopback;
+
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::Duration;
 
 use image::{Rgb, RgbImage};
+use loopback::{HTTP_TIMEOUT, cli, request, serve, upload, upload_images};
 use serde_json::Value;
-
-const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
-
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn cli(index: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_openlens"));
-    command.arg("--offline").arg("--index").arg(index);
-    command
-}
 
 fn cli_json(index: &Path, args: &[&str]) -> Value {
     let output = cli(index)
@@ -39,89 +22,6 @@ fn cli_json(index: &Path, args: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn serve(index: &Path) -> (Daemon, SocketAddr) {
-    let unusable_temp = index.parent().unwrap().join("unusable-temp");
-    std::fs::write(&unusable_temp, b"regular file").unwrap();
-    let mut daemon = Daemon(
-        cli(index)
-            .args(["serve", "--port", "0"])
-            .env("TEMP", &unusable_temp)
-            .env("TMP", &unusable_temp)
-            .env("TMPDIR", &unusable_temp)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let stderr = daemon.0.stderr.take().unwrap();
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut log = BufReader::new(stderr);
-        let mut ready = String::new();
-        let result = log.read_line(&mut ready).map(|_| ready);
-        let _ = send.send(result);
-        let _ = std::io::copy(&mut log, &mut std::io::sink());
-    });
-    let line = receive.recv_timeout(HTTP_TIMEOUT).unwrap().unwrap();
-    let address = line
-        .trim()
-        .strip_prefix("OpenLens listening at http://")
-        .unwrap_or_else(|| panic!("unexpected startup message: {line}"))
-        .parse()
-        .unwrap();
-    (daemon, address)
-}
-
-fn request(
-    address: SocketAddr,
-    host: &str,
-    method: &str,
-    path: &str,
-    headers: &str,
-    body: &[u8],
-) -> (u16, Vec<u8>) {
-    let mut socket = TcpStream::connect_timeout(&address, HTTP_TIMEOUT).unwrap();
-    socket.set_read_timeout(Some(HTTP_TIMEOUT)).unwrap();
-    socket.set_write_timeout(Some(HTTP_TIMEOUT)).unwrap();
-    write!(socket, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n", body.len()).unwrap();
-    socket.write_all(body).unwrap();
-    let mut response = Vec::new();
-    socket.read_to_end(&mut response).unwrap();
-    let split = response
-        .windows(4)
-        .position(|part| part == b"\r\n\r\n")
-        .unwrap();
-    let header = std::str::from_utf8(&response[..split]).unwrap();
-    let status = header
-        .split_ascii_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(
-        header
-            .to_ascii_lowercase()
-            .contains("cache-control: no-store"),
-        "{header}"
-    );
-    (status, response[split + 4..].to_vec())
-}
-
-fn upload(image: &[u8]) -> Vec<u8> {
-    upload_images(&[image])
-}
-
-fn upload_images(images: &[&[u8]]) -> Vec<u8> {
-    let mut body = Vec::new();
-    for image in images {
-        body.extend_from_slice(b"--openlens-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"query.png\"\r\nContent-Type: image/png\r\n\r\n");
-        body.extend_from_slice(image);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(b"--openlens-boundary--\r\n");
-    body
 }
 
 fn json(body: &[u8]) -> Value {
@@ -216,6 +116,137 @@ fn reports_local_model_inventory_and_artifact_availability_over_loopback() {
     );
     assert_eq!(get("/v1/models?limit=101").0, 400);
     assert_eq!(get("/v1/models?after=invalid").0, 400);
+}
+
+#[test]
+fn searches_local_batches_and_replays_completed_rows_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let source = temp.path().join("indexed.png");
+    let manifest = temp.path().join("private-batch-file.jsonl");
+    RgbImage::from_pixel(32, 32, Rgb([28, 92, 176]))
+        .save(&source)
+        .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    cli_json(&index, &["index", "add", source.to_str().unwrap()]);
+    let expected = cli_json(&index, &["search", source.to_str().unwrap()]);
+    let copy_baseline = cli_json(
+        &index,
+        &["search", source.to_str().unwrap(), "--intent", "copy"],
+    );
+    assert_eq!(copy_baseline["status"], "partial");
+    let rows = [
+        serde_json::json!({"image":"indexed.png","limit":1}),
+        serde_json::json!({"image":"indexed.png","collection":"private"}),
+        serde_json::json!({"image":"indexed.png","intent":"copy"}),
+        serde_json::json!({"image":"//batch-policy.invalid/share/private-image.png"}),
+        serde_json::json!({"private_manifest_field":"private-raw-row"}),
+    ];
+    std::fs::write(
+        &manifest,
+        rows.iter()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let headers = "Content-Type: application/json\r\n";
+    let batch = |body: Value, headers| {
+        request(
+            address,
+            &host,
+            "POST",
+            "/v1/search/batch",
+            headers,
+            body.to_string().as_bytes(),
+        )
+    };
+    let get = |route: &str, headers| request(address, &host, "GET", route, headers, b"");
+
+    assert_eq!(
+        batch(
+            serde_json::json!({"manifest":manifest}),
+            "Content-Type: application/json\r\nOrigin: https://example.invalid\r\n",
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        batch(serde_json::json!({"manifest":"relative.jsonl"}), headers).0,
+        422
+    );
+    let (status, body) = batch(serde_json::json!({"manifest":manifest}), headers);
+    assert_eq!(status, 202);
+    let accepted = json(&body);
+    let path = accepted["status_url"].as_str().unwrap();
+    let events_path = format!("{path}/events");
+    let (status, body) = get(&events_path, "");
+    assert_eq!(status, 200);
+    let events = String::from_utf8(body).unwrap();
+    assert!(events.contains(r#""state":"queued","rows_done":0"#));
+    for rows_done in 1..=5 {
+        assert!(events.contains(&format!(r#""state":"running","rows_done":{rows_done}"#)));
+    }
+    assert!(events.contains(r#""state":"finished","rows_done":5"#));
+    let (status, body) = get(&events_path, "Last-Event-ID: 6\r\n");
+    assert_eq!(status, 200);
+    let replay = String::from_utf8(body).unwrap();
+    assert!(!replay.contains(r#""rows_done":4"#));
+    assert!(replay.contains(r#""state":"running","rows_done":5"#));
+    assert!(replay.contains(r#""state":"finished","rows_done":5"#));
+
+    let (status, body) = get(path, "");
+    assert_eq!(status, 200);
+    let job = json(&body);
+    assert_eq!(job["state"], "finished");
+    assert_eq!(job["rows_done"], 5);
+    let result = &job["result"];
+    assert_eq!(result["failed_rows"], 3, "{result}");
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        rows[0]["result"]["matches"][0]["asset_id"],
+        expected["matches"][0]["asset_id"]
+    );
+    assert_eq!(rows[1]["result"]["status"], "no_match");
+    assert_eq!(rows[1]["result"]["collection"], "private");
+    assert_eq!(rows[2]["status"], "partial");
+    assert_eq!(rows[2]["result"]["intent"], "copy");
+    assert_eq!(
+        rows[2]["result"]["degraded_capabilities"],
+        copy_baseline["degraded_capabilities"]
+    );
+    assert_eq!(
+        rows[2]["result"]["matches"][0]["asset_id"],
+        expected["matches"][0]["asset_id"]
+    );
+    assert_eq!(rows[3]["status"], "error");
+    assert_eq!(rows[4]["status"], "error");
+    let response = String::from_utf8(body).unwrap();
+    for redacted in [
+        "private-batch-file",
+        "private-image",
+        "batch-policy.invalid",
+        "private_manifest_field",
+        "private-raw-row",
+    ] {
+        assert!(!response.contains(redacted));
+    }
+
+    std::fs::write(&manifest, "{}\n".repeat(65)).unwrap();
+    let (status, body) = batch(serde_json::json!({"manifest":manifest}), headers);
+    assert_eq!(status, 202);
+    let too_large = json(&body);
+    let rejected_path = too_large["status_url"].as_str().unwrap();
+    assert_eq!(get(&format!("{rejected_path}/events"), "").0, 200);
+    let (status, body) = get(rejected_path, "");
+    assert_eq!(status, 200);
+    let rejected = json(&body);
+    assert_eq!(rejected["state"], "failed");
+    assert_eq!(rejected["rows_done"], 0);
+    assert_eq!(rejected["error"]["code"], "invalid_batch_manifest");
 }
 
 #[test]
@@ -624,7 +655,7 @@ fn combines_uploaded_images_with_scoped_and_redacted_evidence() {
 }
 
 #[test]
-fn submits_a_local_manifest_and_indexes_its_valid_rows_over_loopback() {
+fn submits_a_local_manifest_and_reads_redacted_row_results_over_loopback() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");
     let photo = temp.path().join("submitted.png");
@@ -705,6 +736,33 @@ fn submits_a_local_manifest_and_indexes_its_valid_rows_over_loopback() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    let results_url = format!("{status_url}/results");
+    let get = |route: &str| request(address, &host, "GET", route, "", b"");
+    let (status, body) = get(&format!("{results_url}?limit=1"));
+    assert_eq!(status, 200);
+    let first = json(&body);
+    assert_eq!(first["job_id"], id);
+    assert_eq!(first["next_after"], 1);
+    assert_eq!(
+        first["rows"],
+        serde_json::json!([{
+            "line":1,"status":"ok","counts":{"indexed":1,"unchanged":0,"skipped":0,"failed":0}
+        }])
+    );
+    let (status, body) = get(&format!("{results_url}?after=1&limit=1"));
+    assert_eq!(status, 200);
+    assert_eq!(
+        json(&body),
+        serde_json::json!({"job_id":id,"rows":[{"line":2,"status":"error"}],"next_after":null})
+    );
+    let (status, body) = get(&format!("{results_url}?after=2"));
+    assert_eq!(status, 200);
+    assert_eq!(json(&body)["rows"], serde_json::json!([]));
+    assert_eq!(get(&format!("{results_url}?limit=0")).0, 400);
+    assert_eq!(get(&format!("{results_url}?limit=101")).0, 400);
+    assert_eq!(get(&format!("{results_url}?after=-1")).0, 400);
+    assert_eq!(get("/v1/jobs/999/results").0, 404);
+
     let records = cli_json(&index, &["jobs", "results", &id.to_string()]);
     assert_eq!(records[0]["result"]["indexed"], 1);
     assert_eq!(records[1]["status"], "error");
@@ -961,6 +1019,67 @@ fn creates_collections_through_the_loopback_api() {
     let (status, body) = request(address, &host, "GET", route, "", &[]);
     assert_eq!(status, 200);
     assert_eq!(json(&body), serde_json::json!(["default", "photos-2026"]));
+}
+
+#[test]
+fn verifies_the_local_index_without_changing_its_generation() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "photos"]);
+    let before = cli_json(&index, &["index", "stats"]);
+    let expected = cli_json(&index, &["index", "verify"]);
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let verify = |headers| request(address, &host, "POST", "/v1/index/verify", headers, b"");
+
+    let (status, body) = verify("Origin: https://example.invalid\r\n");
+    assert_eq!(status, 403);
+    assert_eq!(json(&body)["error"]["code"], "forbidden_origin");
+    let (status, body) = verify("");
+    assert_eq!(status, 200);
+    assert_eq!(json(&body), expected);
+    assert_eq!(cli_json(&index, &["index", "stats"]), before);
+}
+
+#[cfg(feature = "regions")]
+#[test]
+fn reports_damaged_feature_segments_without_exposing_local_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("private-test-index");
+    let source = temp.path().join("source.png");
+    let mut seed: u32 = 147;
+    image::GrayImage::from_fn(320, 264, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        image::Luma([seed as u8])
+    })
+    .save(&source)
+    .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(
+        &index,
+        &["index", "add", source.to_str().unwrap(), "--regions"],
+    );
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let verify = || request(address, &host, "POST", "/v1/index/verify", "", b"");
+    assert_eq!(verify().0, 200);
+
+    let segment = std::fs::read_dir(index.join("regions-v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut bytes = std::fs::read(&segment).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(segment, bytes).unwrap();
+    let (status, body) = verify();
+    assert_eq!(status, 409);
+    assert_eq!(json(&body)["error"]["code"], "index_integrity_failed");
+    assert!(!String::from_utf8_lossy(&body).contains("private-test-index"));
 }
 
 #[test]

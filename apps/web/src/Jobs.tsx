@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { IngestRows } from "./IngestRows";
 import { ManifestIngestForm } from "./ManifestIngestForm";
 import { changeIngestJob, readIngestJobs, type IngestJob, type JobAction } from "./api";
 
@@ -100,6 +101,7 @@ export function Jobs({ collections, collection }: { collections: string[] | unde
                     {" · "}{job.failed_rows.toLocaleString()} with errors
                   </p>
                   <time dateTime={job.updated_at}>Updated {new Date(job.updated_at).toLocaleString()}</time>
+                  <IngestRows job={job} />
                   {(canCancel || canResume) && (
                     <div className="query-actions job-actions">
                       {canCancel && (

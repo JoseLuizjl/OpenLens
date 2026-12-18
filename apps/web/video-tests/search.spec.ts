@@ -1,0 +1,84 @@
+import { execFileSync } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import process from "node:process";
+import { expect, test } from "@playwright/test";
+import { startTestDaemon } from "../tests/daemon";
+
+test("finds an indexed video frame at its original presentation timestamp", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const executable = process.env.OPENLENS_WEB_CLI;
+  const tools = process.env.OPENLENS_TEST_FFMPEG_DIR;
+  if (!executable || !tools) {
+    throw new Error("Set OPENLENS_WEB_CLI and OPENLENS_TEST_FFMPEG_DIR for the video browser test.");
+  }
+
+  const index = testInfo.outputPath("index");
+  const video = testInfo.outputPath("private-video.mkv");
+  const screenshot = testInfo.outputPath("screenshot.png");
+  await mkdir(dirname(screenshot), { recursive: true });
+  const ffmpeg = resolve(tools, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+  execFileSync(ffmpeg, [
+    "-hide_banner", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10:duration=2",
+    "-vf", "select=eq(n\\,0)+eq(n\\,3)+eq(n\\,11)+eq(n\\,19)",
+    "-threads:v", "1", "-fps_mode", "passthrough", "-c:v", "ffv1", video,
+  ], { windowsHide: true });
+  execFileSync(ffmpeg, [
+    "-hide_banner", "-v", "error", "-nostdin", "-i", video,
+    "-vf", "select=eq(n\\,2)", "-frames:v", "1", "-threads:v", "1", "-pix_fmt", "rgba", screenshot,
+  ], { windowsHide: true });
+
+  const common = ["--index", index, "--offline"];
+  const cli = (args: string[]) => JSON.parse(execFileSync(executable, [...common, "--format", "json", ...args], {
+    encoding: "utf8",
+    windowsHide: true,
+  }));
+  cli(["init"]);
+  cli(["collection", "create", "cinema"]);
+  const indexed = cli([
+    "index", "add", video, "--video", "--collection", "cinema", "--title", "Fixture Video",
+    "--frame-interval-seconds", "0", "--ffmpeg-dir", tools,
+  ]);
+  expect(indexed.frame_count).toBe(4);
+  const expected = cli(["search", screenshot, "--intent", "movie", "--collection", "cinema"]);
+  expect(expected.matches[0].pts).toBe(1100);
+
+  const daemon = startTestDaemon(executable, common);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(await daemon.address);
+    await expect(page.getByText("Local index ready")).toBeVisible();
+    const collection = page.getByRole("combobox", { name: "Collection", exact: true });
+    await collection.selectOption("cinema");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Choose image" }).click();
+    await (await chooser).setFiles(screenshot);
+    await page.getByLabel("Find video frame").check();
+
+    const response = page.waitForResponse((entry) => {
+      const url = new URL(entry.url());
+      return url.pathname === "/v1/search" && url.searchParams.get("intent") === "movie";
+    });
+    await page.getByRole("button", { name: "Search images" }).press("Enter");
+    const result = await response;
+    expect(result.status()).toBe(200);
+    const match = (await result.json()).matches[0];
+    expect(match).toMatchObject({ video_id: indexed.video_id, title: "Fixture Video", pts: 1100 });
+    expect(match).not.toHaveProperty("path");
+    const frames = page.getByRole("list", { name: "Matching video frames" });
+    await expect(frames.getByRole("heading", { name: "Fixture Video" })).toBeVisible();
+    await expect(frames.getByText("00:00:01.100 · Exact decoded frame")).toBeVisible();
+    await frames.getByText("Frame timing").press("Enter");
+    await expect(frames.getByText("1100", { exact: true })).toBeVisible();
+    await expect(frames.getByText("1/1000", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("video-frame.png"), fullPage: true });
+
+    await collection.selectOption("default");
+    await page.getByRole("button", { name: "Search images" }).click();
+    await expect(page.getByText("No matching video frames in default.")).toBeVisible();
+    await expect(frames).toHaveCount(0);
+  } finally {
+    await daemon.stop();
+  }
+});

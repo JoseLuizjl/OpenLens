@@ -153,6 +153,33 @@ paths:
               schema: { $ref: "#/components/schemas/IngestJob" }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/results:
+    get:
+      operationId: listIngestJobResults
+      summary: Read persisted ingest row outcomes
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - in: query
+          name: after
+          description: Return outcomes strictly after this manifest line.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Ordered row states and counts. Local paths and raw errors are redacted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestResultPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/jobs/{id}/cancel:
     parameters:
       - in: path
@@ -219,6 +246,25 @@ paths:
                   encodings: { type: integer }
                   occurrences: { type: integer }
         default: { $ref: "#/components/responses/Error" }
+  /v1/index/verify:
+    post:
+      operationId: verifyIndex
+      summary: Verify the integrity of the local index
+      description: The read-only check uses the local worker pool and returns after checking a consistent index snapshot.
+      responses:
+        "200":
+          description: The index passed verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [integrity]
+                properties:
+                  integrity: { const: ok }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/search:
     post:
       operationId: searchImage
@@ -263,13 +309,14 @@ paths:
                       items: { type: string, format: binary }
       responses:
         "200":
-          description: Single-image findings or grouped evidence in query order.
+          description: Single-image findings, grouped evidence in query order, or indexed video frames.
           content:
             application/json:
               schema:
                 oneOf:
                   - { $ref: "#/components/schemas/SearchResult" }
                   - { $ref: "#/components/schemas/MultiSearchResult" }
+                  - { $ref: "#/components/schemas/MovieSearchResult" }
         "202":
           description: An asynchronous search job accepted by the daemon.
           headers:
@@ -278,13 +325,43 @@ paths:
               schema: { type: string, format: uri-reference }
           content:
             application/json:
-              schema:
-                type: object
-                required: [id, status_url]
-                properties:
-                  id: { type: integer, minimum: 1 }
-                  status_url: { type: string, format: uri-reference }
+              schema: { $ref: "#/components/schemas/SearchAccepted" }
         "501": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/search/batch:
+    post:
+      operationId: submitSearchBatch
+      summary: Run a batch of local image queries
+      description: Accepts an absolute local JSONL manifest containing 1 to 64 exact or copy search rows and up to 1 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [manifest]
+              additionalProperties: false
+              properties:
+                manifest: { type: string }
+                collection: { type: string, default: default }
+                intent: { type: string, enum: [exact, copy], default: exact }
+                limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "202":
+          description: The batch was queued for local processing.
+          headers:
+            Location:
+              description: Search job status URI.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchAccepted" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /v1/search/{id}:
     parameters:
@@ -325,7 +402,7 @@ paths:
           schema: { type: integer, minimum: 0 }
       responses:
         "200":
-          description: Each state event contains a numeric ID and the search job state as JSON. The stream ends after the terminal event.
+          description: Each state event contains a numeric ID and the search job state as JSON. Batch events also include rows_done. The stream ends after the terminal event.
           content:
             text/event-stream:
               schema: { type: string }
@@ -474,7 +551,7 @@ components:
         purpose: { type: [string, 'null'], enum: [copy, instance, semantic, null] }
     Intent:
       type: string
-      enum: [exact, copy, partial]
+      enum: [exact, copy, partial, movie]
     MatchType:
       type: string
       enum: [exact_bytes, exact_pixels, copy_candidate]
@@ -615,6 +692,29 @@ components:
       properties:
         id: { type: integer, format: int64, minimum: 1 }
         status_url: { type: string, format: uri-reference }
+    IngestResultPage:
+      type: object
+      required: [job_id, rows, next_after]
+      properties:
+        job_id: { type: integer, format: int64, minimum: 1 }
+        next_after: { type: [integer, 'null'], minimum: 1 }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/IngestRow" }
+    IngestRow:
+      type: object
+      required: [line, status]
+      properties:
+        line: { type: integer, minimum: 1 }
+        status: { type: string, enum: [ok, partial, error] }
+        counts:
+          type: object
+          required: [indexed, unchanged, skipped, failed]
+          properties:
+            indexed: { type: integer, minimum: 0 }
+            unchanged: { type: integer, minimum: 0 }
+            skipped: { type: integer, minimum: 0 }
+            failed: { type: integer, minimum: 0 }
     IngestJob:
       type: object
       required: [id, state, rows_done, failed_rows, cancel_requested, updated_at]
@@ -626,16 +726,40 @@ components:
         cancel_requested: { type: boolean }
         updated_at: { type: string, format: date-time }
 
+    SearchAccepted:
+      type: object
+      required: [id, status_url]
+      properties:
+        id: { type: integer, minimum: 1 }
+        status_url: { type: string, format: uri-reference }
+    SearchBatchResult:
+      type: object
+      required: [rows, failed_rows]
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            required: [line, status]
+            properties:
+              line: { type: integer, minimum: 1 }
+              status: { type: string, enum: [ok, partial, error] }
+              result: { $ref: "#/components/schemas/SearchResult" }
+              error: { type: string }
+        failed_rows: { type: integer, minimum: 0 }
     SearchJob:
       type: object
       required: [id, state, result, error]
       properties:
         id: { type: integer, minimum: 1 }
         state: { type: string, enum: [queued, running, finished, failed, cancelled] }
+        rows_done: { type: integer, minimum: 0, description: Processed row count for batch searches. }
         result:
           oneOf:
             - { $ref: "#/components/schemas/SearchResult" }
             - { $ref: "#/components/schemas/MultiSearchResult" }
+            - { $ref: "#/components/schemas/MovieSearchResult" }
+            - { $ref: "#/components/schemas/SearchBatchResult" }
             - { type: 'null' }
         error:
           type: [object, 'null']
@@ -643,6 +767,31 @@ components:
           properties:
             code: { type: string }
             message: { type: string }
+    MovieSearchResult:
+      type: object
+      required: [schema_version, intent, status, collection, generation, matches, elapsed_ms]
+      properties:
+        schema_version: { const: "1.0" }
+        intent: { const: movie }
+        status: { type: string, enum: [match, no_match] }
+        collection: { type: string }
+        generation: { type: integer }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/VideoFrameMatch" }
+        elapsed_ms: { type: number, minimum: 0 }
+    VideoFrameMatch:
+      type: object
+      required: [video_id, title, pts, time_base_numerator, time_base_denominator, timestamp_seconds, verification, confidence]
+      properties:
+        video_id: { type: string }
+        title: { type: string }
+        pts: { type: integer, format: int64 }
+        time_base_numerator: { type: integer, minimum: 1 }
+        time_base_denominator: { type: integer, minimum: 1 }
+        timestamp_seconds: { type: number }
+        verification: { const: exact_decoded_rgba8 }
+        confidence: { type: [number, 'null'], minimum: 0, maximum: 1 }
     SearchResult:
       type: object
       required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]
@@ -651,7 +800,7 @@ components:
         status: { type: string, enum: [match, no_match, partial] }
         collection: { type: string }
         generation: { type: integer }
-        intent: { $ref: "#/components/schemas/Intent" }
+        intent: { type: string, enum: [exact, copy, partial] }
         matches:
           type: array
           items: { $ref: "#/components/schemas/ExactMatch" }
