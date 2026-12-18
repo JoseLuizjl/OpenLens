@@ -14,7 +14,7 @@ use crate::{Error, Result};
 
 pub(crate) const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = crate::jobs::INGEST_JOB_SCHEMA_VERSION;
+const SCHEMA_VERSION: i64 = crate::video::VIDEO_LABEL_SCHEMA_VERSION;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -496,6 +496,14 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
         transaction.execute_batch(include_str!("schema_v7.sql"))?;
         transaction.pragma_update(None, "user_version", crate::jobs::INGEST_JOB_SCHEMA_VERSION)?;
     }
+    if version < crate::video::VIDEO_LABEL_SCHEMA_VERSION {
+        transaction.execute_batch(include_str!("schema_v8.sql"))?;
+        transaction.pragma_update(
+            None,
+            "user_version",
+            crate::video::VIDEO_LABEL_SCHEMA_VERSION,
+        )?;
+    }
     Ok(())
 }
 
@@ -616,7 +624,7 @@ mod tests {
 
     #[test]
     fn legacy_versions_keep_exact_results_and_accept_perceptual_backfill() {
-        for version in [1, 4, 5, 6] {
+        for version in [1, 4, 5, 6, 7] {
             verify_image_migration(version);
         }
     }
@@ -642,6 +650,7 @@ mod tests {
             include_str!("schema_v4.sql"),
             include_str!("schema_v5.sql"),
             include_str!("schema_video.sql"),
+            include_str!("schema_v7.sql"),
         ];
         for migration in &migrations[..(version - 1) as usize] {
             connection.execute_batch(migration).unwrap();
@@ -668,14 +677,43 @@ mod tests {
                 params![path.to_str().unwrap(), bytes],
             )
             .unwrap();
+        let has_video = version >= crate::video::VIDEO_SCHEMA_VERSION;
+        if has_video {
+            use sha2::{Digest, Sha256};
+
+            let rgba = image::open(&image).unwrap().into_rgba8();
+            let hash: [u8; 32] = Sha256::digest(rgba.as_raw()).into();
+            connection
+                .execute(
+                    "INSERT INTO indexed_videos VALUES
+                     (1, 'default', 'legacy.mkv', 'Legacy', zeroblob(32), 32, 32, 1, 1000, 300, 0, 1)",
+                    [],
+                )
+                .unwrap();
+            connection
+                .execute("INSERT INTO video_frames VALUES (1, 300, ?1)", [hash])
+                .unwrap();
+        }
         drop(connection);
 
+        let assert_legacy_video = |index: &mut Index| {
+            let result = index.search_movie(&image, "default", 1).unwrap();
+            let hit = result.matches.first().unwrap();
+            assert_eq!(hit.title, "Legacy");
+            assert_eq!(hit.pts, 300);
+            assert!(hit.labels.season.is_none());
+            assert!(hit.labels.episode.is_none());
+            assert!(hit.labels.edition.is_none());
+        };
         let mut reader = Index::open_read_only(root.path()).unwrap();
         assert_eq!(reader.stats().unwrap().schema_version, version);
         assert!(reader.find_ingest_job(1).unwrap().is_none());
         assert!(reader.ingest_jobs(1).unwrap().is_empty());
         let exact = reader.search_exact(&image, "default", 20).unwrap();
         assert_eq!(exact.matches[0].match_type, MatchType::ExactBytes);
+        if has_video {
+            assert_legacy_video(&mut reader);
+        }
         if version == 1 {
             assert_eq!(
                 reader.search_copy(&image, "default", 20).unwrap().status,
@@ -703,7 +741,10 @@ mod tests {
             .connection
             .query_row("SELECT count(*) FROM indexed_videos", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(movies, 0);
+        assert_eq!(movies, i64::from(has_video));
+        if has_video {
+            assert_legacy_video(&mut writer);
+        }
         writer.verify().unwrap();
     }
 }

@@ -570,6 +570,9 @@ export interface components {
         VideoFrameMatch: {
             video_id: string;
             title: string;
+            season?: number;
+            episode?: number;
+            edition?: string;
             /** Format: int64 */
             pts: number;
             time_base_numerator: number;

@@ -12,7 +12,7 @@ use crate::media::{decode, read_image_bytes};
 use crate::search::validate_occurrence_limit;
 use crate::{Error, Index, Result, SearchStatus};
 
-use super::{VIDEO_SCHEMA_VERSION, VideoTools};
+use super::{VIDEO_SCHEMA_VERSION, VideoLabels, VideoTools};
 
 #[derive(Debug, Serialize)]
 pub struct VideoIngest {
@@ -37,6 +37,8 @@ pub struct VideoFrameMatch {
     pub video_id: String,
     pub path: String,
     pub title: String,
+    #[serde(flatten)]
+    pub labels: VideoLabels,
     pub pts: i64,
     pub time_base_numerator: u32,
     pub time_base_denominator: u32,
@@ -54,6 +56,26 @@ impl Index {
         interval_seconds: u32,
         tools: &VideoTools,
     ) -> Result<VideoIngest> {
+        self.ingest_video_with_labels(
+            path,
+            collection,
+            title,
+            interval_seconds,
+            tools,
+            &VideoLabels::default(),
+        )
+    }
+
+    pub fn ingest_video_with_labels(
+        &mut self,
+        path: &Path,
+        collection: &str,
+        title: Option<&str>,
+        interval_seconds: u32,
+        tools: &VideoTools,
+        labels: &VideoLabels,
+    ) -> Result<VideoIngest> {
+        labels.validate()?;
         require_collection(&self.connection, collection)?;
         let metadata = fs::symlink_metadata(path).map_err(|error| Error::io(path, error))?;
         if !metadata.is_file() {
@@ -83,6 +105,7 @@ impl Index {
             title,
             interval_seconds,
             &digest,
+            labels,
         )? {
             return Ok(report);
         }
@@ -103,6 +126,7 @@ impl Index {
             title,
             interval_seconds,
             &digest,
+            labels,
         )? {
             transaction.commit()?;
             return Ok(report);
@@ -111,14 +135,15 @@ impl Index {
         let id: i64 = transaction.query_row(
             "INSERT INTO indexed_videos (
                 collection, path, title, byte_hash, width, height, time_base_numerator,
-                time_base_denominator, first_pts, interval_seconds, sample_count
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                time_base_denominator, first_pts, interval_seconds, sample_count, season, episode, edition
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (collection, path) DO UPDATE SET
                 title = excluded.title, byte_hash = excluded.byte_hash, width = excluded.width,
                 height = excluded.height, time_base_numerator = excluded.time_base_numerator,
                 time_base_denominator = excluded.time_base_denominator,
                 first_pts = excluded.first_pts, interval_seconds = excluded.interval_seconds,
-                sample_count = excluded.sample_count
+                sample_count = excluded.sample_count, season = excluded.season,
+                episode = excluded.episode, edition = excluded.edition
              RETURNING id",
             params![
                 collection,
@@ -132,6 +157,9 @@ impl Index {
                 video.frames[0].pts,
                 interval_seconds,
                 frame_count,
+                labels.season,
+                labels.episode,
+                labels.edition,
             ],
             |row| row.get(0),
         )?;
@@ -182,7 +210,8 @@ impl Index {
         let pixels = read_query()?.into_rgba8();
         let digest: [u8; 32] = Sha256::digest(pixels.as_raw()).into();
         let snapshot = self.connection.transaction()?;
-        if schema_version(&snapshot)? < VIDEO_SCHEMA_VERSION {
+        let version = schema_version(&snapshot)?;
+        if version < VIDEO_SCHEMA_VERSION {
             return Err(Error::InvalidIndex(
                 "run openlens init to enable video search in this index".into(),
             ));
@@ -194,13 +223,14 @@ impl Index {
             |row| row.get(0),
         )?;
         let matches = {
-            let mut statement = snapshot.prepare(
+            let labels = VideoLabels::columns(version);
+            let mut statement = snapshot.prepare(&format!(
                 "SELECT v.byte_hash, v.path, v.title, f.pts, v.time_base_numerator,
-                        v.time_base_denominator, v.first_pts
+                        v.time_base_denominator, v.first_pts, {labels}
                  FROM video_frames f JOIN indexed_videos v ON f.video_id = v.id
                  WHERE f.pixel_sha256 = ?1 AND v.collection = ?2 AND v.width = ?3 AND v.height = ?4
-                 ORDER BY v.title, v.path, f.pts LIMIT ?5",
-            )?;
+                 ORDER BY v.title, v.path, f.pts LIMIT ?5"
+            ))?;
             let rows = statement.query_map(
                 params![
                     digest.as_slice(),
@@ -220,6 +250,7 @@ impl Index {
                         video_id: blake3::Hash::from_bytes(byte_hash).to_hex().to_string(),
                         path: row.get(1)?,
                         title: row.get(2)?,
+                        labels: VideoLabels::read(row, 7)?,
                         pts,
                         time_base_numerator,
                         time_base_denominator,
@@ -285,18 +316,22 @@ fn existing(
     title: &str,
     interval: u32,
     digest: &blake3::Hash,
+    labels: &VideoLabels,
 ) -> Result<Option<VideoIngest>> {
     Ok(connection
         .query_row(
             "SELECT sample_count FROM indexed_videos
              WHERE collection = ?1 AND path = ?2 AND title = ?3 AND interval_seconds = ?4
-               AND byte_hash = ?5",
+               AND byte_hash = ?5 AND season IS ?6 AND episode IS ?7 AND edition IS ?8",
             params![
                 collection,
                 path,
                 title,
                 interval,
-                digest.as_bytes().as_slice()
+                digest.as_bytes().as_slice(),
+                labels.season,
+                labels.episode,
+                labels.edition,
             ],
             |row| {
                 Ok(VideoIngest {

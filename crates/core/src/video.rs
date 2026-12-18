@@ -1,5 +1,6 @@
 mod clip;
 mod index;
+mod labels;
 mod manifest;
 mod process;
 
@@ -19,6 +20,8 @@ pub(crate) const VIDEO_SCHEMA_VERSION: i64 = 6;
 pub use clip::{ClipMatch, ClipSearch};
 pub(crate) use index::verify;
 pub use index::{VideoFrameMatch, VideoIngest, VideoSearch};
+pub(crate) use labels::VIDEO_LABEL_SCHEMA_VERSION;
+pub use labels::VideoLabels;
 
 const MAX_INTERVAL_SECONDS: u32 = 60;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);

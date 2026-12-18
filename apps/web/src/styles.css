@@ -57,6 +57,7 @@ button:disabled { color: var(--muted); background: #edeee7; cursor: default; }
 h1 { margin: 2.3rem 0 1.25rem; font-size: clamp(1.95rem, 4.2vw, 2.9rem); line-height: 1.13; letter-spacing: -0.055em; }
 h2 { margin: 0; font-size: 1.17rem; line-height: 1.4; }
 h3 { margin: 0; overflow-wrap: anywhere; font-size: 1.03rem; }
+.video-labels { overflow-wrap: anywhere; }
 p { margin: 0.5rem 0; }
 
 .workspace { display: grid; grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
