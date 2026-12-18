@@ -130,6 +130,137 @@ fn json(body: &[u8]) -> Value {
 }
 
 #[test]
+fn searches_local_batches_and_replays_completed_rows_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let source = temp.path().join("indexed.png");
+    let manifest = temp.path().join("private-batch-file.jsonl");
+    RgbImage::from_pixel(32, 32, Rgb([28, 92, 176]))
+        .save(&source)
+        .unwrap();
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "private"]);
+    cli_json(&index, &["index", "add", source.to_str().unwrap()]);
+    let expected = cli_json(&index, &["search", source.to_str().unwrap()]);
+    let copy_baseline = cli_json(
+        &index,
+        &["search", source.to_str().unwrap(), "--intent", "copy"],
+    );
+    assert_eq!(copy_baseline["status"], "partial");
+    let rows = [
+        serde_json::json!({"image":"indexed.png","limit":1}),
+        serde_json::json!({"image":"indexed.png","collection":"private"}),
+        serde_json::json!({"image":"indexed.png","intent":"copy"}),
+        serde_json::json!({"image":"//batch-policy.invalid/share/private-image.png"}),
+        serde_json::json!({"private_manifest_field":"private-raw-row"}),
+    ];
+    std::fs::write(
+        &manifest,
+        rows.iter()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let headers = "Content-Type: application/json\r\n";
+    let batch = |body: Value, headers| {
+        request(
+            address,
+            &host,
+            "POST",
+            "/v1/search/batch",
+            headers,
+            body.to_string().as_bytes(),
+        )
+    };
+    let get = |route: &str, headers| request(address, &host, "GET", route, headers, b"");
+
+    assert_eq!(
+        batch(
+            serde_json::json!({"manifest":manifest}),
+            "Content-Type: application/json\r\nOrigin: https://example.invalid\r\n",
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        batch(serde_json::json!({"manifest":"relative.jsonl"}), headers).0,
+        422
+    );
+    let (status, body) = batch(serde_json::json!({"manifest":manifest}), headers);
+    assert_eq!(status, 202);
+    let accepted = json(&body);
+    let path = accepted["status_url"].as_str().unwrap();
+    let events_path = format!("{path}/events");
+    let (status, body) = get(&events_path, "");
+    assert_eq!(status, 200);
+    let events = String::from_utf8(body).unwrap();
+    assert!(events.contains(r#""state":"queued","rows_done":0"#));
+    for rows_done in 1..=5 {
+        assert!(events.contains(&format!(r#""state":"running","rows_done":{rows_done}"#)));
+    }
+    assert!(events.contains(r#""state":"finished","rows_done":5"#));
+    let (status, body) = get(&events_path, "Last-Event-ID: 6\r\n");
+    assert_eq!(status, 200);
+    let replay = String::from_utf8(body).unwrap();
+    assert!(!replay.contains(r#""rows_done":4"#));
+    assert!(replay.contains(r#""state":"running","rows_done":5"#));
+    assert!(replay.contains(r#""state":"finished","rows_done":5"#));
+
+    let (status, body) = get(path, "");
+    assert_eq!(status, 200);
+    let job = json(&body);
+    assert_eq!(job["state"], "finished");
+    assert_eq!(job["rows_done"], 5);
+    let result = &job["result"];
+    assert_eq!(result["failed_rows"], 3, "{result}");
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        rows[0]["result"]["matches"][0]["asset_id"],
+        expected["matches"][0]["asset_id"]
+    );
+    assert_eq!(rows[1]["result"]["status"], "no_match");
+    assert_eq!(rows[1]["result"]["collection"], "private");
+    assert_eq!(rows[2]["status"], "partial");
+    assert_eq!(rows[2]["result"]["intent"], "copy");
+    assert_eq!(
+        rows[2]["result"]["degraded_capabilities"],
+        copy_baseline["degraded_capabilities"]
+    );
+    assert_eq!(
+        rows[2]["result"]["matches"][0]["asset_id"],
+        expected["matches"][0]["asset_id"]
+    );
+    assert_eq!(rows[3]["status"], "error");
+    assert_eq!(rows[4]["status"], "error");
+    let response = String::from_utf8(body).unwrap();
+    for redacted in [
+        "private-batch-file",
+        "private-image",
+        "batch-policy.invalid",
+        "private_manifest_field",
+        "private-raw-row",
+    ] {
+        assert!(!response.contains(redacted));
+    }
+
+    std::fs::write(&manifest, "{}\n".repeat(65)).unwrap();
+    let (status, body) = batch(serde_json::json!({"manifest":manifest}), headers);
+    assert_eq!(status, 202);
+    let too_large = json(&body);
+    let rejected_path = too_large["status_url"].as_str().unwrap();
+    assert_eq!(get(&format!("{rejected_path}/events"), "").0, 200);
+    let (status, body) = get(rejected_path, "");
+    assert_eq!(status, 200);
+    let rejected = json(&body);
+    assert_eq!(rejected["state"], "failed");
+    assert_eq!(rejected["rows_done"], 0);
+    assert_eq!(rejected["error"]["code"], "invalid_batch_manifest");
+}
+
+#[test]
 fn runs_async_searches_and_replays_real_progress_over_loopback() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

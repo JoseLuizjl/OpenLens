@@ -3,8 +3,10 @@ mod http_error;
 mod ingest_results;
 mod ingest_resume;
 mod jobs;
+mod local_path;
 mod preview;
 mod search;
+mod search_batch;
 mod search_jobs;
 mod static_site;
 
@@ -97,6 +99,11 @@ pub fn run(
             .route("/v1/assets/{id}/occurrences", get(asset_occurrences::list))
             .route("/v1/assets/{id}/preview", get(preview::preview))
             .route("/v1/search", post(search::search))
+            .route(
+                "/v1/search/batch",
+                post(search_batch::submit)
+                    .layer(DefaultBodyLimit::max(search_batch::MAX_REQUEST_BODY)),
+            )
             .route(
                 "/v1/search/{id}",
                 get(search_jobs::status).delete(search_jobs::delete),

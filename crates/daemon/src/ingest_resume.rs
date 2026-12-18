@@ -13,6 +13,7 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use crate::ApiState;
 use crate::http_error::ApiError;
 use crate::jobs::{job_not_found, validate_id};
+use crate::local_path::validate_local_path;
 
 pub(crate) const MAX_SUBMISSION_BODY: usize = 64 * 1024;
 
@@ -151,25 +152,6 @@ fn run(
         .is_err()
     {
         eprintln!("Ingest job {id} was interrupted");
-    }
-}
-
-fn validate_local_path(path: &LocalPath) -> openlens_core::Result<()> {
-    #[cfg(windows)]
-    let local = matches!(
-        path.components().next(),
-        Some(std::path::Component::Prefix(prefix))
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
-    );
-    #[cfg(not(windows))]
-    let local = !path.as_os_str().to_string_lossy().starts_with("//");
-
-    if path.is_absolute() && local {
-        Ok(())
-    } else {
-        Err(Error::InvalidInput(
-            "daemon ingest requires an absolute local filesystem path".into(),
-        ))
     }
 }
 

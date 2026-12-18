@@ -205,6 +205,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a batch of local image queries
+         * @description Accepts an absolute local JSONL manifest containing 1 to 64 exact or copy search rows and up to 1 MiB.
+         */
+        post: operations["submitSearchBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search/{id}": {
         parameters: {
             query?: never;
@@ -459,11 +479,28 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        SearchAccepted: {
+            id: number;
+            /** Format: uri-reference */
+            status_url: string;
+        };
+        SearchBatchResult: {
+            rows: {
+                line: number;
+                /** @enum {string} */
+                status: "ok" | "partial" | "error";
+                result?: components["schemas"]["SearchResult"];
+                error?: string;
+            }[];
+            failed_rows: number;
+        };
         SearchJob: {
             id: number;
             /** @enum {string} */
             state: "queued" | "running" | "finished" | "failed" | "cancelled";
-            result: components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | null;
+            /** @description Processed row count for batch searches. */
+            rows_done?: number;
+            result: components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | components["schemas"]["SearchBatchResult"] | null;
             error: {
                 code: string;
                 message: string;
@@ -859,14 +896,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        id: number;
-                        /** Format: uri-reference */
-                        status_url: string;
-                    };
+                    "application/json": components["schemas"]["SearchAccepted"];
                 };
             };
             501: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitSearchBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    manifest: string;
+                    /** @default default */
+                    collection?: string;
+                    /**
+                     * @default exact
+                     * @enum {string}
+                     */
+                    intent?: "exact" | "copy";
+                    /** @default 20 */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The batch was queued for local processing. */
+            202: {
+                headers: {
+                    /** @description Search job status URI. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchAccepted"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -930,7 +1007,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Each state event contains a numeric ID and the search job state as JSON. The stream ends after the terminal event. */
+            /** @description Each state event contains a numeric ID and the search job state as JSON. Batch events also include rows_done. The stream ends after the terminal event. */
             200: {
                 headers: {
                     [name: string]: unknown;

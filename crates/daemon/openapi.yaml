@@ -296,13 +296,43 @@ paths:
               schema: { type: string, format: uri-reference }
           content:
             application/json:
-              schema:
-                type: object
-                required: [id, status_url]
-                properties:
-                  id: { type: integer, minimum: 1 }
-                  status_url: { type: string, format: uri-reference }
+              schema: { $ref: "#/components/schemas/SearchAccepted" }
         "501": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/search/batch:
+    post:
+      operationId: submitSearchBatch
+      summary: Run a batch of local image queries
+      description: Accepts an absolute local JSONL manifest containing 1 to 64 exact or copy search rows and up to 1 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [manifest]
+              additionalProperties: false
+              properties:
+                manifest: { type: string }
+                collection: { type: string, default: default }
+                intent: { type: string, enum: [exact, copy], default: exact }
+                limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "202":
+          description: The batch was queued for local processing.
+          headers:
+            Location:
+              description: Search job status URI.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchAccepted" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /v1/search/{id}:
     parameters:
@@ -343,7 +373,7 @@ paths:
           schema: { type: integer, minimum: 0 }
       responses:
         "200":
-          description: Each state event contains a numeric ID and the search job state as JSON. The stream ends after the terminal event.
+          description: Each state event contains a numeric ID and the search job state as JSON. Batch events also include rows_done. The stream ends after the terminal event.
           content:
             text/event-stream:
               schema: { type: string }
@@ -652,16 +682,39 @@ components:
         cancel_requested: { type: boolean }
         updated_at: { type: string, format: date-time }
 
+    SearchAccepted:
+      type: object
+      required: [id, status_url]
+      properties:
+        id: { type: integer, minimum: 1 }
+        status_url: { type: string, format: uri-reference }
+    SearchBatchResult:
+      type: object
+      required: [rows, failed_rows]
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            required: [line, status]
+            properties:
+              line: { type: integer, minimum: 1 }
+              status: { type: string, enum: [ok, partial, error] }
+              result: { $ref: "#/components/schemas/SearchResult" }
+              error: { type: string }
+        failed_rows: { type: integer, minimum: 0 }
     SearchJob:
       type: object
       required: [id, state, result, error]
       properties:
         id: { type: integer, minimum: 1 }
         state: { type: string, enum: [queued, running, finished, failed, cancelled] }
+        rows_done: { type: integer, minimum: 0, description: Processed row count for batch searches. }
         result:
           oneOf:
             - { $ref: "#/components/schemas/SearchResult" }
             - { $ref: "#/components/schemas/MultiSearchResult" }
+            - { $ref: "#/components/schemas/SearchBatchResult" }
             - { type: 'null' }
         error:
           type: [object, 'null']

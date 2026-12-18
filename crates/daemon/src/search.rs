@@ -103,7 +103,12 @@ pub(crate) async fn search(
     let background = options.background;
     let task = move |index: &mut Index| execute_search(index, options, &images);
     if background {
-        crate::search_jobs::submit(state, slot, task)
+        crate::search_jobs::submit(
+            state,
+            slot,
+            crate::search_jobs::JobKind::Image,
+            move |index, _| task(index),
+        )
     } else {
         state
             .index(slot, task)
