@@ -1,4 +1,5 @@
 mod ann;
+mod archive;
 mod asset_occurrences;
 mod backup;
 mod duplicates;
@@ -27,6 +28,7 @@ mod visual;
 
 #[cfg(feature = "ann")]
 pub use ann::AnnBuildReport;
+pub use archive::ArchiveIngestReport;
 pub use asset_occurrences::{AssetOccurrence, AssetOccurrences};
 pub use backup::BackupReport;
 pub use duplicates::DuplicateOccurrence;

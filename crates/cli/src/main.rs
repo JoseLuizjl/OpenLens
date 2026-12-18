@@ -198,6 +198,16 @@ enum CollectionCommand {
 
 #[derive(Subcommand)]
 enum IndexCommand {
+    /// Extract images from a local ZIP and index them in a collection.
+    AddArchive {
+        /// Local ZIP file.
+        archive: PathBuf,
+        /// Existing directory in which to keep the extracted images.
+        #[arg(long, value_name = "DIRECTORY")]
+        output: PathBuf,
+        #[arg(long, default_value = "default")]
+        collection: String,
+    },
     /// Ingest an image or directory into a collection.
     Add {
         #[arg(required_unless_present = "manifest")]
@@ -434,6 +444,29 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
         },
         Command::Index { command } => match command {
             IndexCommand::Watch(args) => return watch::run(args, &directory, format, writer),
+            IndexCommand::AddArchive {
+                archive,
+                output: extract_to,
+                collection,
+            } => {
+                let report =
+                    Index::open(&directory)?.ingest_archive(&archive, &extract_to, &collection)?;
+                output(writer, format, &report, |out| {
+                    writeln!(
+                        out,
+                        "{} indexed, {} unchanged, {} skipped, {} failed in {}",
+                        report.images.indexed,
+                        report.images.unchanged,
+                        report.images.skipped,
+                        report.images.failed,
+                        report.extracted_directory.display()
+                    )
+                })?;
+                for error in &report.images.errors {
+                    eprintln!("{}: {}", error.path.display(), error.message);
+                }
+                return Ok(if report.images.failed > 0 { 2 } else { 0 });
+            }
             IndexCommand::Add {
                 path,
                 manifest,
