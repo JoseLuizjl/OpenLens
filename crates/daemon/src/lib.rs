@@ -97,6 +97,7 @@ pub fn run(
             )
             .route("/v1/jobs", get(jobs::list))
             .route("/v1/jobs/{id}", get(jobs::status))
+            .route("/v1/jobs/{id}/events", get(jobs::events))
             .route("/v1/jobs/{id}/results", get(ingest_results::list))
             .route("/v1/jobs/{id}/cancel", post(jobs::cancel))
             .route("/v1/assets/{id}/occurrences", get(asset_occurrences::list))
@@ -142,6 +143,7 @@ struct ApiState {
     origin: Arc<str>,
     slots: Arc<Semaphore>,
     ingest_slots: Arc<Semaphore>,
+    event_streams: Arc<Semaphore>,
     search_jobs: Arc<search_jobs::SearchJobs>,
     site: Option<Arc<static_site::Site>>,
 }
@@ -166,6 +168,7 @@ impl ApiState {
             default_authority,
             slots: Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
             ingest_slots: Arc::new(Semaphore::new(1)),
+            event_streams: Arc::new(Semaphore::new(8)),
             search_jobs: Arc::default(),
             site,
         }
@@ -174,6 +177,12 @@ impl ApiState {
     fn reserve(&self) -> Result<OwnedSemaphorePermit, ApiError> {
         self.slots
             .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::busy())
+    }
+
+    fn reserve_event_stream(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        Arc::clone(&self.event_streams)
             .try_acquire_owned()
             .map_err(|_| ApiError::busy())
     }

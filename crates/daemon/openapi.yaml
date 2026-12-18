@@ -153,6 +153,33 @@ paths:
               schema: { $ref: "#/components/schemas/IngestJob" }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/events:
+    get:
+      operationId: streamIngestJob
+      summary: Follow durable manifest job progress
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - in: header
+          name: Last-Event-ID
+          description: Opaque cursor from the last state event.
+          schema: { type: string, pattern: '^[0-9a-fA-F]{16}$' }
+      responses:
+        "200":
+          description: >
+            State events carry the current IngestJob snapshot when it differs
+            from the last event. The stream closes at a terminal state or
+            after 30 seconds. A read failure sends a redacted error event.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/jobs/{id}/results:
     get:
       operationId: listIngestJobResults
