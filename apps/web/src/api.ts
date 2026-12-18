@@ -5,6 +5,7 @@ export type IngestJob = components["schemas"]["IngestJob"];
 export type IngestResultPage = components["schemas"]["IngestResultPage"];
 export type JobAction = "cancel" | "resume";
 export type SearchResult = components["schemas"]["SearchResult"];
+export type MovieSearchResult = components["schemas"]["MovieSearchResult"];
 export type MultiSearchResult = components["schemas"]["MultiSearchResult"];
 export type QueryCombination = components["schemas"]["QueryCombination"];
 export type ExactMatch = components["schemas"]["ExactMatch"];
@@ -75,11 +76,11 @@ export function searchImage(
   collection: string,
   limit: number,
   signal: AbortSignal,
-): Promise<SearchResult> {
+): Promise<SearchResult | MovieSearchResult> {
   const body = new FormData();
   body.set("image", image);
   const query = new URLSearchParams({ intent, collection, limit: String(limit) });
-  return request<SearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
+  return request<SearchResult | MovieSearchResult>("/v1/search?" + query.toString(), { method: "POST", body, signal });
 }
 
 export async function searchRegions(
@@ -97,7 +98,7 @@ export async function searchRegions(
   try {
     await waitForSearch(path, signal, onProgress);
     const job = await request<SearchJob>(path, { signal });
-    if (job.state === "finished" && job.result && "matches" in job.result) return job.result;
+    if (job.state === "finished" && job.result && "intent" in job.result && job.result.intent === "partial") return job.result;
     if (job.state === "failed") throw new Error(job.error?.message ?? "The regional search failed.");
     if (job.state === "cancelled") throw new Error("The regional search was cancelled.");
     throw new Error("The connection to the regional search was interrupted. Try searching again.");
@@ -154,7 +155,7 @@ function waitForSearch(
 
 export function searchImages(
   images: File[],
-  intent: Exclude<Intent, "partial">,
+  intent: MultiSearchResult["intent"],
   collection: string,
   limit: number,
   combination: QueryCombination,

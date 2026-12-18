@@ -71,6 +71,12 @@ the manifest directory. The daemon saves the manifest and returns a job ID
 and status URI. When the daemon worker is busy, wait for the active job before
 submitting another. A saved job can be resumed through its status controls.
 
+Search for a video frame with `intent=movie` and one screenshot in the multipart
+image field. Index the authorized video with `openlens index add --video` in the target
+collection first. The response contains the indexed title, presentation
+timestamp, time base, relative time in seconds, and exact decoded-frame
+verification. The same response is available from an asynchronous search job.
+
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,
 generation, match classes, and distances as the offline CLI. Each occurrence

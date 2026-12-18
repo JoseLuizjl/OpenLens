@@ -4,6 +4,7 @@ mod ingest_results;
 mod ingest_resume;
 mod jobs;
 mod local_path;
+mod movie_search;
 mod preview;
 mod search;
 mod search_batch;

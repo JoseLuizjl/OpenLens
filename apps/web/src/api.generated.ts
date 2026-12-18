@@ -343,7 +343,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        Intent: "exact" | "copy" | "partial";
+        Intent: "exact" | "copy" | "partial" | "movie";
         /** @enum {string} */
         MatchType: "exact_bytes" | "exact_pixels" | "copy_candidate";
         Occurrence: {
@@ -500,11 +500,35 @@ export interface components {
             state: "queued" | "running" | "finished" | "failed" | "cancelled";
             /** @description Processed row count for batch searches. */
             rows_done?: number;
-            result: components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | components["schemas"]["SearchBatchResult"] | null;
+            result: components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | components["schemas"]["MovieSearchResult"] | components["schemas"]["SearchBatchResult"] | null;
             error: {
                 code: string;
                 message: string;
             } | null;
+        };
+        MovieSearchResult: {
+            /** @constant */
+            schema_version: "1.0";
+            /** @constant */
+            intent: "movie";
+            /** @enum {string} */
+            status: "match" | "no_match";
+            collection: string;
+            generation: number;
+            matches: components["schemas"]["VideoFrameMatch"][];
+            elapsed_ms: number;
+        };
+        VideoFrameMatch: {
+            video_id: string;
+            title: string;
+            /** Format: int64 */
+            pts: number;
+            time_base_numerator: number;
+            time_base_denominator: number;
+            timestamp_seconds: number;
+            /** @constant */
+            verification: "exact_decoded_rgba8";
+            confidence: number | null;
         };
         SearchResult: {
             /** @constant */
@@ -513,7 +537,8 @@ export interface components {
             status: "match" | "no_match" | "partial";
             collection: string;
             generation: number;
-            intent: components["schemas"]["Intent"];
+            /** @enum {string} */
+            intent: "exact" | "copy" | "partial";
             matches: components["schemas"]["ExactMatch"][];
             related: components["schemas"]["CopyCandidate"][];
             regional?: components["schemas"]["RegionalResult"];
@@ -879,13 +904,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Single-image findings or grouped evidence in query order. */
+            /** @description Single-image findings, grouped evidence in query order, or indexed video frames. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"];
+                    "application/json": components["schemas"]["SearchResult"] | components["schemas"]["MultiSearchResult"] | components["schemas"]["MovieSearchResult"];
                 };
             };
             /** @description An asynchronous search job accepted by the daemon. */

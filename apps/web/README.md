@@ -46,6 +46,10 @@ Open **Occurrence history** on a match to see when matching files were recorded 
 selected collection. Use **Load more observations** to continue. If the index
 changes while the list is open, reload the history for the latest observations.
 
+Choose **Find video frame** to match a screenshot against frames indexed in the
+selected collection. Results show the title and timestamp. **Frame timing**
+opens the original presentation timestamp and time base.
+
 ## Verification
 
 Regenerate the client types after changing the OpenAPI contract.
@@ -69,3 +73,11 @@ npm --prefix apps/web test
 
 For Playwright-managed Chromium, install it with `npx playwright install chromium`
 from `apps/web` and omit `OPENLENS_BROWSER_CHANNEL`.
+
+For the native video browser test, set OPENLENS_TEST_FFMPEG_DIR to the directory
+containing FFmpeg and FFprobe. Keep the same OPENLENS_WEB_CLI and browser
+settings.
+
+~~~sh
+npm --prefix apps/web run test:video
+~~~
