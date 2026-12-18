@@ -59,11 +59,12 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
           <p className="result-status" role="status">{resultSummary(result)}</p>
           {"degraded_capabilities" in result && result.degraded_capabilities.length > 0 && (
             <ul className="notes">
-              {result.degraded_capabilities.map((reason) => <li key={reason}>{reason}</li>)}
+              {result.degraded_capabilities.map((reason) => <li key={reason}>{capabilityMessage(reason)}</li>)}
             </ul>
           )}
           {grouped && grouped.groups.length > 0 && <GroupHits result={grouped} />}
-          {movie && movie.matches.length > 0 && <MovieHits result={movie} />}
+          {movie && movie.matches.length > 0 && <MovieHits hits={movie.matches} />}
+          {movie && movie.related.length > 0 && <MovieHits hits={movie.related} unverified />}
           {single && single.matches.length > 0 && (
             <ul className="result-list" aria-label="Exact matches">
               {single.matches.map((match) => (
@@ -103,9 +104,18 @@ export function Results({ result, busy, progress, queryPreview }: ResultsProps) 
   );
 }
 
+function capabilityMessage(reason: string) {
+  if (reason === "video_fingerprints_missing") return "Re-index older videos to enable similar-frame search.";
+  if (reason === "video_fingerprint_scan_limit") return "Reached the frame scan limit. Search a smaller collection for broader coverage.";
+  return reason;
+}
+
 function resultSummary(result: SearchResult | MultiSearchResult | MovieSearchResult) {
   if (result.intent === "movie") {
     const count = result.matches.length;
+    if (result.related.length > 0) {
+      return result.related.length + (result.related.length === 1 ? " similar video frame" : " similar video frames");
+    }
     if (count === 0) return "No matching video frames in " + result.collection + ".";
     return count + (count === 1 ? " matching video frame" : " matching video frames");
   }
@@ -136,10 +146,10 @@ function resultSummary(result: SearchResult | MultiSearchResult | MovieSearchRes
     : "No matches in " + result.collection + ".";
 }
 
-function MovieHits({ result }: { result: MovieSearchResult }) {
+function MovieHits({ hits, unverified = false }: { hits: MovieSearchResult["matches"]; unverified?: boolean }) {
   return (
-    <ul className="result-list" aria-label="Matching video frames">
-      {result.matches.map((hit, position) => (
+    <ul className="result-list" aria-label={unverified ? "Similar video frames" : "Matching video frames"}>
+      {hits.map((hit, position) => (
         <li key={hit.video_id + "/" + hit.pts + "/" + position}>
           <article>
             <h3>{hit.title}</h3>
@@ -152,12 +162,19 @@ function MovieHits({ result }: { result: MovieSearchResult }) {
                 ].filter(Boolean).join(" · ")}
               </p>
             )}
-            <p>{formatVideoTime(hit.timestamp_seconds)} · Exact decoded frame</p>
+            <p>{formatVideoTime(hit.timestamp_seconds)} · {unverified ? "Similar frame, unverified" : "Exact decoded frame"}</p>
             <details>
               <summary>Frame timing</summary>
               <dl className="distances">
                 <div><dt>Presentation timestamp</dt><dd>{hit.pts}</dd></div>
                 <div><dt>Time base</dt><dd>{hit.time_base_numerator}/{hit.time_base_denominator}</dd></div>
+                {hit.scores && (
+                  <>
+                    <div><dt>PDQ distance</dt><dd>{hit.scores.pdq_hamming}</dd></div>
+                    <div><dt>pHash distance</dt><dd>{hit.scores.phash_hamming}</dd></div>
+                    <div><dt>dHash distance</dt><dd>{hit.scores.dhash_hamming}</dd></div>
+                  </>
+                )}
               </dl>
             </details>
           </article>

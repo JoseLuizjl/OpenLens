@@ -87,6 +87,9 @@ collection first. The response contains the indexed title, presentation
 timestamp, time base, relative time in seconds, and exact decoded-frame
 verification. It includes `season`, `episode`, and `edition` when supplied at
 ingest. The same response is available from an asynchronous search job.
+When exact matching has no hit, `related` may contain similar frames with
+unverified fingerprint distances and the original reference timestamps.
+Re-ingest older videos to add their fingerprints.
 
 The [OpenAPI schema](../../crates/daemon/openapi.yaml) is also available at
 `GET /v1/openapi.yaml`. JSON results contain the same canonical asset IDs,

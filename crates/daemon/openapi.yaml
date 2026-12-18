@@ -824,16 +824,22 @@ components:
             message: { type: string }
     MovieSearchResult:
       type: object
-      required: [schema_version, intent, status, collection, generation, matches, elapsed_ms]
+      required: [schema_version, intent, status, collection, generation, matches, related, degraded_capabilities, elapsed_ms]
       properties:
         schema_version: { const: "1.0" }
         intent: { const: movie }
-        status: { type: string, enum: [match, no_match] }
+        status: { type: string, enum: [match, no_match, partial] }
         collection: { type: string }
         generation: { type: integer }
         matches:
           type: array
           items: { $ref: "#/components/schemas/VideoFrameMatch" }
+        related:
+          type: array
+          items: { $ref: "#/components/schemas/VideoFrameMatch" }
+        degraded_capabilities:
+          type: array
+          items: { type: string, enum: [video_fingerprints_missing, video_fingerprint_scan_limit] }
         elapsed_ms: { type: number, minimum: 0 }
     VideoFrameMatch:
       type: object
@@ -848,8 +854,15 @@ components:
         time_base_numerator: { type: integer, minimum: 1 }
         time_base_denominator: { type: integer, minimum: 1 }
         timestamp_seconds: { type: number }
-        verification: { const: exact_decoded_rgba8 }
+        verification: { type: string, enum: [exact_decoded_rgba8, unverified] }
         confidence: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        scores:
+          type: object
+          required: [pdq_hamming, phash_hamming, dhash_hamming]
+          properties:
+            pdq_hamming: { type: integer, minimum: 0, maximum: 256 }
+            phash_hamming: { type: integer, minimum: 0, maximum: 64 }
+            dhash_hamming: { type: integer, minimum: 0, maximum: 64 }
     SearchResult:
       type: object
       required: [schema_version, status, collection, generation, intent, matches, related, degraded_capabilities, elapsed_ms]

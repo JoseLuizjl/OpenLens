@@ -995,8 +995,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             if matches!(intent, Intent::Movie) {
                 let result = index.search_movie(&image, &collection, limit)?;
                 output(writer, format, &result, |out| {
-                    if result.matches.is_empty() {
-                        return writeln!(out, "No matching video frame in {}", result.collection);
+                    if result.matches.is_empty() && result.related.is_empty() {
+                        writeln!(out, "No matching video frame in {}", result.collection)?;
                     }
                     for hit in &result.matches {
                         writeln!(
@@ -1004,6 +1004,25 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                             "{:.3}s  {}{} ({})",
                             hit.timestamp_seconds, hit.title, hit.labels, hit.path
                         )?;
+                    }
+                    for hit in &result.related {
+                        writeln!(
+                            out,
+                            "{:.3}s  {}{} ({})  Similar frame, unverified",
+                            hit.timestamp_seconds, hit.title, hit.labels, hit.path
+                        )?;
+                    }
+                    for capability in &result.degraded_capabilities {
+                        let message = match *capability {
+                            "video_fingerprints_missing" => {
+                                "Re-index older videos to enable similar-frame search."
+                            }
+                            "video_fingerprint_scan_limit" => {
+                                "Reached the frame scan limit. Search a smaller collection for broader coverage."
+                            }
+                            _ => capability,
+                        };
+                        writeln!(out, "{message}")?;
                     }
                     Ok(())
                 })?;
