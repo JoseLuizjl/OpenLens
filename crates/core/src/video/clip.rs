@@ -8,7 +8,7 @@ use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
 use super::manifest::SampledVideo;
-use super::{VIDEO_SCHEMA_VERSION, VideoTools};
+use super::{VIDEO_SCHEMA_VERSION, VideoLabels, VideoTools};
 use crate::index::{require_collection, schema_version};
 use crate::search::validate_occurrence_limit;
 use crate::{Error, Index, Result, SearchStatus};
@@ -44,6 +44,8 @@ pub struct ClipMatch {
     pub video_id: String,
     pub path: String,
     pub title: String,
+    #[serde(flatten)]
+    pub labels: VideoLabels,
     pub reference_start_pts: i64,
     pub reference_end_pts: i64,
     pub reference_time_base_numerator: u32,
@@ -65,6 +67,7 @@ struct FramePosting {
     id: [u8; 32],
     path: String,
     title: String,
+    labels: VideoLabels,
     pts: i64,
     first_pts: i64,
     numerator: u32,
@@ -129,7 +132,8 @@ impl Index {
         let clip = tools.sample(&path, 0)?;
 
         let snapshot = self.connection.transaction()?;
-        if schema_version(&snapshot)? < VIDEO_SCHEMA_VERSION {
+        let version = schema_version(&snapshot)?;
+        if version < VIDEO_SCHEMA_VERSION {
             return Err(Error::InvalidIndex(
                 "run openlens init to enable video search in this index".into(),
             ));
@@ -141,7 +145,7 @@ impl Index {
             |row| row.get(0),
         )?;
         let (evidence, distinct_frames_considered, common_frames_skipped) =
-            gather_evidence(&snapshot, &clip, collection)?;
+            gather_evidence(&snapshot, &clip, collection, version)?;
         snapshot.commit()?;
 
         let query_tick_us = relative_us(1, 0, clip.time_base_numerator, clip.time_base_denominator);
@@ -193,14 +197,16 @@ fn gather_evidence(
     connection: &Connection,
     clip: &SampledVideo,
     collection: &str,
+    version: i64,
 ) -> Result<(BTreeMap<i64, VideoEvidence>, usize, usize)> {
-    let mut statement = connection.prepare(
+    let labels = VideoLabels::columns(version);
+    let mut statement = connection.prepare(&format!(
         "SELECT v.id, v.byte_hash, v.path, v.title, f.pts, v.first_pts,
-                v.time_base_numerator, v.time_base_denominator
+                v.time_base_numerator, v.time_base_denominator, {labels}
          FROM video_frames f JOIN indexed_videos v ON f.video_id = v.id
          WHERE f.pixel_sha256 = ?1 AND v.collection = ?2 AND v.width = ?3 AND v.height = ?4
-         LIMIT ?5",
-    )?;
+         LIMIT ?5"
+    ))?;
     let mut videos = BTreeMap::new();
     let mut hashes = HashSet::new();
     let mut common = 0;
@@ -274,6 +280,7 @@ fn read_posting(row: &Row<'_>) -> rusqlite::Result<FramePosting> {
         id: row.get(1)?,
         path: row.get(2)?,
         title: row.get(3)?,
+        labels: VideoLabels::read(row, 8)?,
         pts: row.get(4)?,
         first_pts: row.get(5)?,
         numerator: row.get(6)?,
@@ -319,6 +326,7 @@ fn best_match(video: VideoEvidence, query_tick_us: i128) -> Option<ClipMatch> {
         video_id: blake3::Hash::from_bytes(reference.id).to_hex().to_string(),
         path: reference.path,
         title: reference.title,
+        labels: reference.labels,
         reference_start_pts: best.start.reference_pts,
         reference_end_pts: best.end.reference_pts,
         reference_time_base_numerator: reference.numerator,

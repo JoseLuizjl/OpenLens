@@ -122,6 +122,8 @@ fn aligns_a_losslessly_trimmed_clip_to_original_pts() {
             "cinema",
             "--title",
             "Fixture Film",
+            "--edition",
+            "Theatrical",
             "--frame-interval-seconds",
             "0",
             "--ffmpeg-dir",
@@ -151,6 +153,8 @@ fn aligns_a_losslessly_trimmed_clip_to_original_pts() {
     let hit = &result["matches"][0];
     assert_eq!(hit["video_id"], indexed["video_id"]);
     assert_eq!(hit["title"], "Fixture Film");
+    assert_eq!(hit["edition"], "Theatrical");
+    assert!(hit.get("episode").is_none());
     assert_eq!(hit["matched_frames"], 6);
     assert_eq!(hit["reference_start_pts"], 300);
     assert_eq!(hit["reference_end_pts"], 800);
