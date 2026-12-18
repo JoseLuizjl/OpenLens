@@ -61,6 +61,12 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     await page.goto(await daemon.address);
     await expect(page.getByRole("heading", { name: "Image search" })).toBeVisible();
     await expect(page.getByText("Local index ready")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Skip to workspace" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("main")).toBeFocused();
+    await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Search", exact: true }))
+      .toHaveAttribute("aria-current", "page");
 
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Choose image" }).press("Enter");
@@ -165,6 +171,7 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     await page.getByRole("button", { name: "Search images" }).click();
     await expect(page.getByText("No matches in default.")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await expect(page.getByRole("heading", { name: "Results", exact: true })).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath("mobile.png"), fullPage: true });
     await page.getByLabel("Find copies").check();
     await page.getByRole("button", { name: "Search images" }).click();
