@@ -249,6 +249,27 @@ impl Index {
     }
 }
 
+pub(crate) fn verify(connection: &Connection) -> Result<()> {
+    if schema_version(connection)? < VIDEO_SCHEMA_VERSION {
+        return Ok(());
+    }
+    let inconsistent: bool = connection.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM indexed_videos v LEFT JOIN video_frames f ON f.video_id = v.id
+             GROUP BY v.id
+             HAVING count(f.pts) != v.sample_count OR min(f.pts) IS NOT v.first_pts
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    if inconsistent {
+        return Err(Error::InvalidIndex(
+            "video sample counts or initial presentation timestamps are inconsistent".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn source_digest(path: &Path) -> Result<blake3::Hash> {
     let file = File::open(path).map_err(|error| Error::io(path, error))?;
     let mut hash = blake3::Hasher::new();

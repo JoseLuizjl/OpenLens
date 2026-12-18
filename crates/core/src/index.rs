@@ -443,6 +443,7 @@ impl Index {
         vectors::verify(&snapshot, &self.directory)?;
         crate::ann::verify(&snapshot, &self.directory)?;
         regions::verify(&snapshot, &self.directory)?;
+        crate::video::verify(&snapshot)?;
         snapshot.commit()?;
         Ok(())
     }
@@ -547,6 +548,47 @@ fn has_image_extension(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::{MatchType, SearchStatus};
+
+    #[test]
+    fn verify_detects_inconsistent_video_sample_counts_and_timestamps() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let directory = sandbox.path().join("index");
+        let index = Index::initialize(&directory).unwrap();
+        index
+            .connection
+            .execute_batch(
+                "INSERT INTO indexed_videos (
+                     id, collection, path, title, byte_hash, width, height,
+                     time_base_numerator, time_base_denominator, first_pts,
+                     interval_seconds, sample_count
+                 ) VALUES (1, 'default', 'sample.mkv', 'Sample', zeroblob(32),
+                           96, 64, 1, 1000, -200, 0, 2);
+                 INSERT INTO video_frames VALUES (1, -200, zeroblob(32)), (1, 300, zeroblob(32));",
+            )
+            .unwrap();
+        let reader = Index::open_read_only(&directory).unwrap();
+        reader.verify().unwrap();
+        index
+            .connection
+            .execute("UPDATE indexed_videos SET first_pts = 0 WHERE id = 1", [])
+            .unwrap();
+        assert!(matches!(reader.verify(), Err(Error::InvalidIndex(_))));
+        index
+            .connection
+            .execute(
+                "UPDATE indexed_videos SET first_pts = -200 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        index
+            .connection
+            .execute(
+                "DELETE FROM video_frames WHERE video_id = 1 AND pts = 300",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(reader.verify(), Err(Error::InvalidIndex(_))));
+    }
 
     #[test]
     fn optimizes_query_planner_statistics_without_advancing_generation() {

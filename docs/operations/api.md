@@ -29,9 +29,9 @@ curl -H 'Content-Type: application/json' -d '{"name":"photos"}' http://127.0.0.1
 ```
 
 Run the index integrity check with a bodyless local request. It checks SQLite
-integrity, foreign keys and the indexed feature segments within a consistent
-database snapshot. The call waits for the read-only check and returns
-HTTP 200 with `{"integrity":"ok"}` on success. If verification reports an
+integrity, foreign keys, video frame counts and starting presentation timestamps,
+and indexed feature segments within a consistent database snapshot. The read-only
+call returns HTTP 200 with `{"integrity":"ok"}` on success. If verification reports an
 inconsistency, HTTP 409 provides a redacted error. Run `openlens index verify`
 for diagnostics in the local terminal.
 
