@@ -158,6 +158,18 @@ residual on the verified frames.
 
 ## Reconcile local collections
 
+Keep a local image folder indexed with a foreground watcher:
+
+```sh
+openlens --index ./data --offline collection create photos
+openlens --index ./data --offline --format jsonl index watch ./photos --collection photos --interval-seconds 30
+```
+
+The watcher rescans the tree after each interval, honors `.openlensignore`, and
+prints one report per scan. Add `--prune-missing` to remove missing observations
+from the selected collection after a successful scan. Stop with Ctrl+C, or
+provide `--cancel-file ./stop-watch` and create the marker to stop between scans.
+
 After moving or deleting local files, preview the affected indexed paths under
 an existing directory and apply the removals when ready.
 

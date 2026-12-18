@@ -1,6 +1,10 @@
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use image::{Rgb, RgbImage};
 use serde_json::Value;
@@ -23,6 +27,120 @@ fn cli(index: &Path, args: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+struct WatchProcess(Child);
+
+impl Drop for WatchProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn updates_watched_images_and_prunes_only_the_selected_collection() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let root = temp.path().join("photos");
+    let nested = root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let source = nested.join("source.png");
+    let added = nested.join("added.png");
+    let original = temp.path().join("original.png");
+    let edited = temp.path().join("edited.png");
+    let cancel = temp.path().join("cancel");
+    RgbImage::from_pixel(32, 32, Rgb([20, 40, 60]))
+        .save(&original)
+        .unwrap();
+    RgbImage::from_pixel(32, 32, Rgb([60, 20, 40]))
+        .save(&edited)
+        .unwrap();
+    fs::copy(&original, &source).unwrap();
+
+    cli(&index, &["init"]);
+    cli(&index, &["collection", "create", "watch"]);
+    cli(&index, &["index", "add", source.to_str().unwrap()]);
+
+    let mut process = WatchProcess(
+        Command::new(env!("CARGO_BIN_EXE_openlens"))
+            .arg("--index")
+            .arg(&index)
+            .args(["--offline", "--format", "jsonl", "index", "watch"])
+            .arg(&root)
+            .args([
+                "--collection",
+                "watch",
+                "--interval-seconds",
+                "1",
+                "--prune-missing",
+                "--cancel-file",
+            ])
+            .arg(&cancel)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = process.0.stdout.take().unwrap();
+    let (send, reports) = mpsc::channel();
+    let output = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if send.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let wait_for = |predicate: &dyn Fn(&Value) -> bool| {
+        for _ in 0..10 {
+            let line = reports.recv_timeout(Duration::from_secs(15)).unwrap();
+            let report: Value = serde_json::from_str(&line).unwrap();
+            if predicate(&report) {
+                return;
+            }
+        }
+        panic!("watcher did not emit the expected change");
+    };
+    let status = |image: &Path, collection| {
+        cli(
+            &index,
+            &[
+                "search",
+                image.to_str().unwrap(),
+                "--intent",
+                "exact",
+                "--collection",
+                collection,
+            ],
+        )["status"]
+            .clone()
+    };
+
+    wait_for(&|report| report["ingest"]["indexed"] == 1);
+    assert_eq!(status(&original, "watch"), "match");
+    fs::copy(&edited, &source).unwrap();
+    wait_for(&|report| report["ingest"]["indexed"] == 1);
+    assert_eq!(status(&edited, "watch"), "match");
+    assert_eq!(status(&original, "watch"), "no_match");
+    fs::copy(&original, &added).unwrap();
+    wait_for(&|report| report["ingest"]["indexed"] == 1);
+    assert_eq!(status(&original, "watch"), "match");
+    fs::remove_file(&source).unwrap();
+    wait_for(&|report| report["removed"]["images"] == 1);
+    assert_eq!(status(&edited, "watch"), "no_match");
+    assert_eq!(status(&original, "default"), "match");
+    assert!(added.is_file());
+
+    fs::write(cancel, "").unwrap();
+    for _ in 0..100 {
+        if let Some(status) = process.0.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(130));
+            output.join().unwrap();
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("watcher did not stop after the cancellation marker appeared");
 }
 
 #[test]
