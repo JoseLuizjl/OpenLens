@@ -11,6 +11,7 @@ mod search;
 mod search_batch;
 mod search_jobs;
 mod static_site;
+mod video_ingest;
 
 use std::io;
 use std::net::SocketAddr;
@@ -24,6 +25,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use openlens_core::video::VideoTools;
 use openlens_core::{CollectionStats, Index, IndexStats};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -57,10 +59,24 @@ pub fn run(
     web_directory: Option<PathBuf>,
     ready: impl FnOnce(SocketAddr),
 ) -> Result<(), ServerError> {
+    run_with_ffmpeg(index_directory, address, web_directory, None, ready)
+}
+
+pub fn run_with_ffmpeg(
+    index_directory: PathBuf,
+    address: SocketAddr,
+    web_directory: Option<PathBuf>,
+    ffmpeg_directory: Option<&Path>,
+    ready: impl FnOnce(SocketAddr),
+) -> Result<(), ServerError> {
     if !address.ip().is_loopback() {
         return Err(ServerError::NonLoopback);
     }
     Index::open_read_only(&index_directory)?;
+    let video_tools = match ffmpeg_directory {
+        Some(directory) => Some(Arc::new(VideoTools::locate(Some(directory))?)),
+        None => VideoTools::locate(None).ok().map(Arc::new),
+    };
     let site = web_directory
         .map(|path| {
             static_site::Site::read(&path)
@@ -75,7 +91,7 @@ pub fn run(
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(address).await?;
         let address = listener.local_addr()?;
-        let state = ApiState::new(index_directory, address, site);
+        let state = ApiState::new(index_directory, address, site, video_tools);
         let app = Router::new()
             .route("/", get(static_site::index))
             .route("/assets/{name}", get(static_site::asset))
@@ -97,6 +113,11 @@ pub fn run(
                     .layer(DefaultBodyLimit::max(ingest_resume::MAX_SUBMISSION_BODY)),
             )
             .route("/v1/jobs", get(jobs::list))
+            .route(
+                "/v1/ingest/video",
+                post(video_ingest::submit)
+                    .layer(DefaultBodyLimit::max(ingest_resume::MAX_SUBMISSION_BODY)),
+            )
             .route("/v1/jobs/{id}", get(jobs::status))
             .route("/v1/jobs/{id}/events", get(jobs::events))
             .route("/v1/jobs/{id}/results", get(ingest_results::list))
@@ -147,6 +168,7 @@ struct ApiState {
     event_streams: Arc<Semaphore>,
     search_jobs: Arc<search_jobs::SearchJobs>,
     site: Option<Arc<static_site::Site>>,
+    video_tools: Option<Arc<VideoTools>>,
 }
 
 impl ApiState {
@@ -154,6 +176,7 @@ impl ApiState {
         index_directory: PathBuf,
         address: SocketAddr,
         site: Option<Arc<static_site::Site>>,
+        video_tools: Option<Arc<VideoTools>>,
     ) -> Self {
         let authority = address.to_string();
         let default_authority: Option<Arc<str>> = (address.port() == 80)
@@ -172,6 +195,7 @@ impl ApiState {
             event_streams: Arc::new(Semaphore::new(8)),
             search_jobs: Arc::default(),
             site,
+            video_tools,
         }
     }
 
@@ -186,6 +210,18 @@ impl ApiState {
         Arc::clone(&self.event_streams)
             .try_acquire_owned()
             .map_err(|_| ApiError::busy())
+    }
+
+    fn reserve_ingest(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        Arc::clone(&self.ingest_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
+                ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "ingest_worker_busy",
+                    "Wait for the active ingest operation to finish before starting another one.",
+                )
+            })
     }
 
     async fn index<T: Send + 'static>(
@@ -279,15 +315,17 @@ struct Capabilities {
     max_upload_bytes: usize,
     max_query_images: usize,
     network_acquisition: bool,
+    video_ingest: bool,
 }
 
-async fn capabilities() -> Json<Capabilities> {
+async fn capabilities(State(state): State<ApiState>) -> Json<Capabilities> {
     Json(Capabilities {
         schema_version: "1.0",
         intents: search::INTENTS,
         max_upload_bytes: MAX_UPLOAD_BYTES,
         max_query_images: openlens_core::MAX_QUERY_IMAGES,
         network_acquisition: false,
+        video_ingest: state.video_tools.is_some(),
     })
 }
 

@@ -70,15 +70,7 @@ pub(crate) async fn resume(
 }
 
 async fn start(state: ApiState, request: Start) -> Result<Response, ApiError> {
-    let slot = Arc::clone(&state.ingest_slots)
-        .try_acquire_owned()
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "ingest_worker_busy",
-                "Wait for the active ingest job to finish before starting another one.",
-            )
-        })?;
+    let slot = state.reserve_ingest()?;
     let directory = Arc::clone(&state.index_directory);
     let (notify, ready) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {

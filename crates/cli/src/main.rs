@@ -86,6 +86,9 @@ enum Command {
         /// Serve a built browser workspace from this directory.
         #[arg(long, value_name = "DIST")]
         web_dir: Option<PathBuf>,
+        /// Directory containing FFmpeg and FFprobe for local video import.
+        #[arg(long, value_name = "DIRECTORY")]
+        ffmpeg_dir: Option<PathBuf>,
     },
     /// Search for images, image regions, video frames, or clip segments.
     Search {
@@ -708,14 +711,19 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             host,
             port,
             web_dir,
+            ffmpeg_dir,
         } => {
             #[cfg(feature = "daemon")]
-            openlens_daemon::run(directory, (host, port).into(), web_dir, |address| {
-                eprintln!("OpenLens listening at http://{address}");
-            })?;
+            openlens_daemon::run_with_ffmpeg(
+                directory,
+                (host, port).into(),
+                web_dir,
+                ffmpeg_dir.as_deref(),
+                |address| eprintln!("OpenLens listening at http://{address}"),
+            )?;
             #[cfg(not(feature = "daemon"))]
             {
-                let _ = (host, port, web_dir);
+                let _ = (host, port, web_dir, ffmpeg_dir);
                 return Err(CliError::Capability(
                     "serve requires an OpenLens build with --features daemon".into(),
                 ));

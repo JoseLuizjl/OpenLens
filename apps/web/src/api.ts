@@ -188,6 +188,20 @@ export function submitIngestManifest(input: IngestSubmission, signal: AbortSigna
   });
 }
 
+type VideoImportRoute = Routes["/v1/ingest/video"]["post"];
+
+export function importVideo(
+  input: VideoImportRoute["requestBody"]["content"]["application/json"],
+  signal: AbortSignal,
+): Promise<VideoImportRoute["responses"][200]["content"]["application/json"]> {
+  return request("/v1/ingest/video", {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
 export function readIngestResults(jobId: number, after: number, signal: AbortSignal): Promise<IngestResultPage> {
   const query = new URLSearchParams({ after: String(after) });
   return request<IngestResultPage>("/v1/jobs/" + encodeURIComponent(String(jobId)) + "/results?" + query.toString(), { signal });

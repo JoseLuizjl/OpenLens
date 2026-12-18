@@ -197,7 +197,10 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
         "{resized_result}"
     );
     #[cfg(feature = "daemon")]
-    assert_daemon_video_screenshot(&index, &screenshot, &result, &resized, &resized_result);
+    {
+        assert_daemon_video_screenshot(&index, &screenshot, &result, &resized, &resized_result);
+        assert_daemon_video_import(&index, &video, directory, &screenshot);
+    }
     let backup = index.with_file_name("video-backup");
     let restored = index.with_file_name("restored-video-index");
     let exported = cli(&index, &["index", "export", backup.to_str().unwrap()]);
@@ -338,6 +341,64 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
         );
     }
     cli(&index, &["index", "verify"]);
+}
+
+#[cfg(feature = "daemon")]
+fn assert_daemon_video_import(index: &Path, video: &Path, tools: &Path, screenshot: &Path) {
+    cli(index, &["collection", "create", "imported"]);
+    let mut command = loopback::cli(index);
+    command
+        .args(["serve", "--port", "0", "--ffmpeg-dir"])
+        .arg(tools);
+    let (_daemon, address) = loopback::launch(command);
+    let host = address.to_string();
+    let (status, body) = loopback::request(address, &host, "GET", "/v1/capabilities", "", b"");
+    assert_eq!(status, 200);
+    let capabilities: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(capabilities["video_ingest"], true);
+
+    let post = |input: Value, origin: &str| {
+        let headers = format!("Content-Type: application/json\r\n{origin}");
+        let (status, body) = loopback::request(
+            address,
+            &host,
+            "POST",
+            "/v1/ingest/video",
+            &headers,
+            &serde_json::to_vec(&input).unwrap(),
+        );
+        (status, serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    let (status, result) = post(serde_json::json!({"path": "relative.mkv"}), "");
+    assert_eq!(status, 422);
+    assert_eq!(result["error"]["code"], "invalid_video_path");
+    let input = serde_json::json!({
+        "path": video, "collection": "imported", "frame_interval_seconds": 0,
+        "title": "Browser import", "season": 0, "episode": 2, "edition": "Preview"
+    });
+    assert_eq!(
+        post(input.clone(), "Origin: https://example.invalid\r\n").0,
+        403
+    );
+    let (status, indexed) = post(input.clone(), "");
+    assert_eq!(status, 200, "{indexed}");
+    assert_eq!(indexed["frame_count"], 4);
+    assert_eq!(indexed["changed"], true);
+    assert_eq!(post(input, "").1["changed"], false);
+    let result = cli(
+        index,
+        &[
+            "search",
+            screenshot.to_str().unwrap(),
+            "--intent",
+            "movie",
+            "--collection",
+            "imported",
+        ],
+    );
+    assert_eq!(result["matches"][0]["pts"], 1100);
+    assert_eq!(result["matches"][0]["title"], "Browser import");
+    assert_eq!(result["matches"][0]["edition"], "Preview");
 }
 
 #[cfg(feature = "daemon")]

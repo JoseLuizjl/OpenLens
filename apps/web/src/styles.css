@@ -248,3 +248,11 @@ p { margin: 0.5rem 0; }
 .collection-form p { margin: 0; }
 .collection-fields { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; }
 .collection-fields input { min-width: 0; flex: 1 1 12rem; max-width: 24rem; }
+.video-import { max-width: 46rem; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: .75rem 0; }
+.video-import summary { color: var(--accent); cursor: pointer; font-weight: 620; }
+.video-import form { display: grid; gap: .65rem; justify-items: start; margin-top: .85rem; }
+.video-import .select-field { width: min(100%, 38rem); }
+.video-label-fields { width: min(100%, 38rem); }
+.video-label-fields label { margin-top: .55rem; }
+.video-import p { margin: 0; color: var(--muted); }
+.video-import .search-error { color: #7c281b; }

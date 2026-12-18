@@ -130,6 +130,10 @@ Install FFmpeg and FFprobe in the same directory. OpenLens looks for them on
 `PATH`, and `--ffmpeg-dir` can select a specific installation. See the
 [FFmpeg downloads](https://ffmpeg.org/download.html) for packages.
 
+In the browser, open **Collections**, expand **Import a video reference**,
+and paste the absolute path to a local video. Start the server with
+`serve --ffmpeg-dir` if the tools are outside `PATH`.
+
 ```sh
 openlens --index ./data --offline collection create cinema
 openlens --index ./data --offline index add "./authorized-edition.mkv" --video --collection cinema --title "Authorized Edition"

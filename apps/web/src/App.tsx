@@ -8,6 +8,7 @@ import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
 import { Jobs } from "./Jobs";
 import { Models } from "./Models";
+import { VideoImport } from "./VideoImport";
 
 const FILE_TYPES = "image/jpeg,image/png,image/webp,image/gif";
 const DEFAULT_UPLOAD_LIMIT = 32 * 1024 * 1024;
@@ -87,6 +88,16 @@ export function App() {
                   <div><dt>Generation</dt><dd>{index.stats.generation.toLocaleString()}</dd></div>
                 </dl>
                 <CollectionForm onChange={() => setReload((value) => value + 1)} />
+                <VideoImport
+                  collections={index.collections}
+                  initialCollection={collection}
+                  available={index.capabilities.video_ingest}
+                  onIndexed={() => setReload((value) => value + 1)}
+                  onSearch={(name) => {
+                    setCollection(name);
+                    setView("search");
+                  }}
+                />
                 <ul className="collection-list">
                   {index.collections.map((name) => (
                     <li key={name}>

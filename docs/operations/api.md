@@ -82,8 +82,13 @@ and status URI. When the daemon worker is busy, wait for the active job before
 submitting another. A saved job can be resumed through its status controls.
 
 Search for a video frame with `intent=movie` and one screenshot in the multipart
-image field. Index the authorized video with `openlens index add --video` in the target
-collection first. The response contains the indexed title, presentation
+image field. Index the authorized video in the target collection with
+`openlens index add --video` or `POST /v1/ingest/video`. For HTTP ingest,
+start the server with FFmpeg and FFprobe on PATH or pass `serve --ffmpeg-dir`.
+Send JSON with an absolute local `path` and an optional `collection`, `title`,
+`season`, `episode`, `edition`, and `frame_interval_seconds`. The response
+reports the result after indexing.
+The search response contains the indexed title, presentation
 timestamp, time base, relative time in seconds, and exact decoded-frame
 verification. It includes `season`, `episode`, and `edition` when supplied at
 ingest. The same response is available from an asynchronous search job.
