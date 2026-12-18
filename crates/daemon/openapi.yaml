@@ -253,6 +253,26 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/collections/{name}/stats:
+    get:
+      operationId: readCollectionStats
+      summary: Read counts for one local collection
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }
+      responses:
+        "200":
+          description: Canonical images, observed files, indexed videos and sampled frames in the collection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionStats" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/index/stats:
     get:
       operationId: indexStats
@@ -538,6 +558,14 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    CollectionStats:
+      type: object
+      required: [images, occurrences, videos, video_frames]
+      properties:
+        images: { type: integer, minimum: 0 }
+        occurrences: { type: integer, minimum: 0 }
+        videos: { type: integer, minimum: 0 }
+        video_frames: { type: integer, minimum: 0 }
     CollectionCreation:
       type: object
       required: [name, created]

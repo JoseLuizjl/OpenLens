@@ -123,6 +123,20 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     let report = cli(&index, &ingest);
     assert_eq!(report["frame_count"], 4);
     assert_eq!(report["changed"], true);
+    let catalogue = openlens_core::Index::open_read_only(&index).unwrap();
+    let stats = catalogue.collection_stats("cinema").unwrap().unwrap();
+    assert_eq!(
+        (
+            stats.images,
+            stats.occurrences,
+            stats.videos,
+            stats.video_frames
+        ),
+        (0, 0, 1, 4)
+    );
+    let default = catalogue.collection_stats("default").unwrap().unwrap();
+    assert_eq!((default.videos, default.video_frames), (0, 0));
+    drop(catalogue);
     let again = cli(&index, &ingest);
     assert_eq!(again["changed"], false);
     assert_eq!(again["video_id"], report["video_id"]);

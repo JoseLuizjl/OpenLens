@@ -34,7 +34,7 @@ pub use duplicates::DuplicateOccurrence;
 pub use hybrid::{
     CopyVectorRoute, HybridCopyCandidate, HybridCopySearch, PerceptualRank, VectorRank,
 };
-pub use index::{Index, IndexStats, IngestFailure, IngestReport};
+pub use index::{CollectionStats, Index, IndexStats, IngestFailure, IngestReport};
 pub use jobs::{IngestJob, IngestJobInput, IngestJobSummary};
 pub use multi_search::{
     AssetGroup, MAX_QUERY_IMAGES, MultiImageSearch, QueryCombination, QueryEvidence, QueryHit,
