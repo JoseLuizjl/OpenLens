@@ -2,7 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::Serialize;
 use walkdir::WalkDir;
 
@@ -51,6 +53,14 @@ pub struct IndexStats {
     pub assets: i64,
     pub encodings: i64,
     pub occurrences: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CollectionStats {
+    pub images: i64,
+    pub occurrences: i64,
+    pub videos: i64,
+    pub video_frames: i64,
 }
 
 impl Index {
@@ -162,6 +172,45 @@ impl Index {
             .prepare("SELECT name FROM collections ORDER BY name")?;
         let names = statement.query_map([], |row| row.get(0))?;
         Ok(names.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn collection_stats(&self, name: &str) -> Result<Option<CollectionStats>> {
+        let snapshot = self.connection.unchecked_transaction()?;
+        let images = snapshot
+            .query_row(
+                "SELECT (
+                            SELECT count(DISTINCT encodings.pixel_hash)
+                              FROM occurrences JOIN encodings USING (byte_hash)
+                             WHERE collection = ?1
+                        ), (
+                            SELECT count(*) FROM occurrences WHERE collection = ?1
+                        )
+                   FROM collections WHERE name = ?1",
+                [name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((images, occurrences)) = images else {
+            return Ok(None);
+        };
+        let (videos, video_frames) =
+            if schema_version(&snapshot)? >= crate::video::VIDEO_SCHEMA_VERSION {
+                snapshot.query_row(
+                    "SELECT count(*), coalesce(sum(sample_count), 0)
+                   FROM indexed_videos WHERE collection = ?1",
+                    [name],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+            } else {
+                (0, 0)
+            };
+        snapshot.commit()?;
+        Ok(Some(CollectionStats {
+            images,
+            occurrences,
+            videos,
+            video_frames,
+        }))
     }
 
     pub fn ingest(
@@ -672,6 +721,10 @@ mod tests {
 
         let mut reader = Index::open_read_only(root.path()).unwrap();
         assert_eq!(reader.stats().unwrap().schema_version, version);
+        let counts = reader.collection_stats("default").unwrap().unwrap();
+        assert_eq!((counts.images, counts.occurrences), (1, 1));
+        assert_eq!((counts.videos, counts.video_frames), (0, 0));
+        assert!(reader.collection_stats("missing").unwrap().is_none());
         assert!(reader.find_ingest_job(1).unwrap().is_none());
         assert!(reader.ingest_jobs(1).unwrap().is_empty());
         let exact = reader.search_exact(&image, "default", 20).unwrap();

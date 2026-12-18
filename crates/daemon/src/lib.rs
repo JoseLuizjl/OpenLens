@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as RoutePath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use openlens_core::{Index, IndexStats};
+use openlens_core::{CollectionStats, Index, IndexStats};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -87,6 +87,7 @@ pub fn run(
                     .post(create_collection)
                     .layer(DefaultBodyLimit::max(MAX_COLLECTION_BODY)),
             )
+            .route("/v1/collections/{name}/stats", get(collection_stats))
             .route("/v1/models", get(models::list))
             .route("/v1/index/stats", get(index_stats))
             .route("/v1/index/verify", post(verify_index))
@@ -294,6 +295,27 @@ async fn collections(State(state): State<ApiState>) -> Result<Json<Vec<String>>,
     state
         .index(state.reserve()?, |index| {
             index.collections().map(Json).map_err(ApiError::index)
+        })
+        .await
+}
+
+async fn collection_stats(
+    State(state): State<ApiState>,
+    RoutePath(name): RoutePath<String>,
+) -> Result<Json<CollectionStats>, ApiError> {
+    state
+        .index(state.reserve()?, move |index| {
+            index
+                .collection_stats(&name)
+                .map_err(ApiError::index)?
+                .map(Json)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::NOT_FOUND,
+                        "collection_not_found",
+                        "This collection does not exist.",
+                    )
+                })
         })
         .await
 }

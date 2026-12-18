@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { readIndex, searchImage, searchImages, searchRegions } from "./api";
 import type { IndexDetails, Intent, MovieSearchResult, MultiSearchResult, QueryCombination, SearchProgress, SearchResult } from "./api";
+import { CollectionContents } from "./CollectionContents";
 import { CollectionForm } from "./CollectionForm";
 import { CropEditor } from "./CropEditor";
 import { Results } from "./Results";
@@ -89,7 +90,7 @@ export function App() {
                 <ul className="collection-list">
                   {index.collections.map((name) => (
                     <li key={name}>
-                      <span>{name}</span>
+                      <CollectionContents name={name} />
                       <button onClick={() => { setCollection(name); setView("search"); }}>Search collection</button>
                     </li>
                   ))}

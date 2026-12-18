@@ -422,6 +422,25 @@ test("searches images and inspects observations, ingest jobs, and installed mode
     await expect(page.getByText("Created browser-photos.", { exact: true })).toBeVisible();
     await expect(name).toHaveValue("");
     const persisted = page.getByRole("listitem").filter({ hasText: "browser-photos" });
+    const statsResponse = () => page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/v1/collections/browser-photos/stats");
+    const initialStats = statsResponse();
+    await persisted.getByLabel("browser-photos counts").press("Enter");
+    expect((await initialStats).status()).toBe(200);
+    const scopedCounts = persisted.getByRole("region", { name: "browser-photos indexed contents" });
+    await expect(scopedCounts.locator("dd")).toHaveText(["0", "0", "0", "0"]);
+
+    const duplicate = testInfo.outputPath("duplicate-observation.png");
+    await writeFile(duplicate, absent);
+    cli(["index", "add", submittedImage, "--collection", "browser-photos"]);
+    cli(["index", "add", duplicate, "--collection", "browser-photos"]);
+    const refreshedStats = statsResponse();
+    await scopedCounts.getByRole("button", { name: "Refresh counts" }).click();
+    expect((await refreshedStats).status()).toBe(200);
+    await expect(scopedCounts.locator("dd")).toHaveText(["1", "2", "0", "0"]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath("collection-counts.png"), fullPage: true });
+
     await persisted.getByRole("button", { name: "Search collection" }).click();
     await expect(collection).toHaveValue("browser-photos");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

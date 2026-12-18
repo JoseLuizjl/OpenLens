@@ -35,6 +35,10 @@ call returns HTTP 200 with `{"integrity":"ok"}` on success. If verification repo
 inconsistency, HTTP 409 provides a redacted error. Run `openlens index verify`
 for diagnostics in the local terminal.
 
+Read `GET /v1/collections/{name}/stats` for a single collection's canonical
+images, file occurrences, indexed videos, and sampled video frames. A collection
+with no indexed media has zero counts. An unknown name returns `404`.
+
 For crop and collage queries, build with `--features daemon,regions` and index the
 collection with `openlens index add --regions`. Check that `/v1/capabilities`
 advertises `partial`, then submit the crop to the same search endpoint.
