@@ -535,7 +535,7 @@ fn combines_uploaded_images_with_scoped_and_redacted_evidence() {
 }
 
 #[test]
-fn submits_a_local_manifest_and_indexes_its_valid_rows_over_loopback() {
+fn submits_a_local_manifest_and_reads_redacted_row_results_over_loopback() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");
     let photo = temp.path().join("submitted.png");
@@ -616,6 +616,33 @@ fn submits_a_local_manifest_and_indexes_its_valid_rows_over_loopback() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    let results_url = format!("{status_url}/results");
+    let get = |route: &str| request(address, &host, "GET", route, "", b"");
+    let (status, body) = get(&format!("{results_url}?limit=1"));
+    assert_eq!(status, 200);
+    let first = json(&body);
+    assert_eq!(first["job_id"], id);
+    assert_eq!(first["next_after"], 1);
+    assert_eq!(
+        first["rows"],
+        serde_json::json!([{
+            "line":1,"status":"ok","counts":{"indexed":1,"unchanged":0,"skipped":0,"failed":0}
+        }])
+    );
+    let (status, body) = get(&format!("{results_url}?after=1&limit=1"));
+    assert_eq!(status, 200);
+    assert_eq!(
+        json(&body),
+        serde_json::json!({"job_id":id,"rows":[{"line":2,"status":"error"}],"next_after":null})
+    );
+    let (status, body) = get(&format!("{results_url}?after=2"));
+    assert_eq!(status, 200);
+    assert_eq!(json(&body)["rows"], serde_json::json!([]));
+    assert_eq!(get(&format!("{results_url}?limit=0")).0, 400);
+    assert_eq!(get(&format!("{results_url}?limit=101")).0, 400);
+    assert_eq!(get(&format!("{results_url}?after=-1")).0, 400);
+    assert_eq!(get("/v1/jobs/999/results").0, 404);
+
     let records = cli_json(&index, &["jobs", "results", &id.to_string()]);
     assert_eq!(records[0]["result"]["indexed"], 1);
     assert_eq!(records[1]["status"], "error");

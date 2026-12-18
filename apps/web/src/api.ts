@@ -2,6 +2,7 @@ import type { components, paths } from "./api.generated";
 
 export type Intent = components["schemas"]["Intent"];
 export type IngestJob = components["schemas"]["IngestJob"];
+export type IngestResultPage = components["schemas"]["IngestResultPage"];
 export type JobAction = "cancel" | "resume";
 export type SearchResult = components["schemas"]["SearchResult"];
 export type MultiSearchResult = components["schemas"]["MultiSearchResult"];
@@ -172,6 +173,11 @@ export function submitIngestManifest(input: IngestSubmission, signal: AbortSigna
     body: JSON.stringify(input),
     signal,
   });
+}
+
+export function readIngestResults(jobId: number, after: number, signal: AbortSignal): Promise<IngestResultPage> {
+  const query = new URLSearchParams({ after: String(after) });
+  return request<IngestResultPage>("/v1/jobs/" + encodeURIComponent(String(jobId)) + "/results?" + query.toString(), { signal });
 }
 
 export function readIngestJobs(signal: AbortSignal): Promise<IngestJob[]> {

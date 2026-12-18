@@ -115,6 +115,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs/{id}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read persisted ingest row outcomes */
+        get: operations["listIngestJobResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/jobs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -414,6 +431,23 @@ export interface components {
             /** Format: uri-reference */
             status_url: string;
         };
+        IngestResultPage: {
+            /** Format: int64 */
+            job_id: number;
+            next_after: number | null;
+            rows: components["schemas"]["IngestRow"][];
+        };
+        IngestRow: {
+            line: number;
+            /** @enum {string} */
+            status: "ok" | "partial" | "error";
+            counts?: {
+                indexed: number;
+                unchanged: number;
+                skipped: number;
+                failed: number;
+            };
+        };
         IngestJob: {
             /** Format: int64 */
             id: number;
@@ -670,6 +704,37 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listIngestJobResults: {
+        parameters: {
+            query?: {
+                /** @description Return outcomes strictly after this manifest line. */
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ordered row states and counts. Local paths and raw errors are redacted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestResultPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
