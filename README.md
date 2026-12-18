@@ -108,6 +108,22 @@ full-precision reranking. Setup and commands are in the [local model guide](docs
 Use `--features regions` to index local features and find crop or collage
 matches with geometric evidence. [Indexed crop search](docs/operations/regions.md)
 
+## Build an offline bundle
+
+Build the native executable and web assets, then package them with Python 3.11
+or later. On Windows, use `target/release/openlens.exe` for `--binary`.
+
+```sh
+cargo build --release --locked -p openlens --features daemon,regions
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+npm --prefix apps/web run build
+python -B scripts/package.py --binary target/release/openlens --web apps/web/dist --output target/OpenLens-0.1.0.tar.gz
+```
+
+The archive contains the CLI, browser assets, setup guide and license. Keep its
+`.sha256` file alongside it. Extract with `tar -xzf` and follow the included
+setup guide. Build on the target platform to produce its native executable.
+
 ## Find an indexed video frame
 
 Install FFmpeg and FFprobe in the same directory. OpenLens looks for them on
