@@ -28,6 +28,13 @@ for a new name, or `200` with `created: false` for an existing one.
 curl -H 'Content-Type: application/json' -d '{"name":"photos"}' http://127.0.0.1:8080/v1/collections
 ```
 
+Run the index integrity check with a bodyless local request. It checks SQLite
+integrity, foreign keys and the indexed feature segments within a consistent
+database snapshot. The call waits for the read-only check and returns
+HTTP 200 with `{"integrity":"ok"}` on success. If verification reports an
+inconsistency, HTTP 409 provides a redacted error. Run `openlens index verify`
+for diagnostics in the local terminal.
+
 For crop and collage queries, build with `--features daemon,regions` and index the
 collection with `openlens index add --regions`. Check that `/v1/capabilities`
 advertises `partial`, then submit the crop to the same search endpoint.
