@@ -3,6 +3,7 @@ mod config;
 mod duplicates;
 mod jobs;
 mod models;
+mod watch;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -248,6 +249,8 @@ enum IndexCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// Keep a local image directory indexed while the command runs.
+    Watch(watch::WatchArgs),
     /// Scan indexed paths under a local directory for missing files.
     Reconcile {
         directory: PathBuf,
@@ -427,6 +430,7 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
             }
         },
         Command::Index { command } => match command {
+            IndexCommand::Watch(args) => return watch::run(args, &directory, format, writer),
             IndexCommand::Add {
                 path,
                 manifest,
