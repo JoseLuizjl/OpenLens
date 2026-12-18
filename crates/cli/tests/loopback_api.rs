@@ -1140,6 +1140,69 @@ fn reports_damaged_feature_segments_without_exposing_local_paths() {
 }
 
 #[test]
+fn reads_scoped_collection_counts_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    let original = temp.path().join("original.png");
+    let copy = temp.path().join("copy.png");
+    RgbImage::from_fn(16, 16, |x, y| Rgb([x as u8, y as u8, (x * y) as u8]))
+        .save(&original)
+        .unwrap();
+    std::fs::copy(&original, &copy).unwrap();
+
+    cli_json(&index, &["init"]);
+    cli_json(&index, &["collection", "create", "photos"]);
+    cli_json(&index, &["collection", "create", "empty"]);
+    for file in [&original, &copy] {
+        cli_json(
+            &index,
+            &[
+                "index",
+                "add",
+                file.to_str().unwrap(),
+                "--collection",
+                "photos",
+            ],
+        );
+    }
+    cli_json(&index, &["index", "add", original.to_str().unwrap()]);
+    let generation = cli_json(&index, &["index", "stats"])["generation"].clone();
+
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let get = |name, headers| {
+        request(
+            address,
+            &host,
+            "GET",
+            &format!("/v1/collections/{name}/stats"),
+            headers,
+            &[],
+        )
+    };
+    for (name, images, occurrences) in [("photos", 1, 2), ("default", 1, 1), ("empty", 0, 0)] {
+        let (status, body) = get(name, "");
+        assert_eq!(status, 200);
+        assert_eq!(
+            json(&body),
+            serde_json::json!({
+                "images": images, "occurrences": occurrences, "videos": 0, "video_frames": 0
+            })
+        );
+    }
+    let (status, body) = get("missing", "");
+    assert_eq!(status, 404);
+    assert_eq!(json(&body)["error"]["code"], "collection_not_found");
+    let (status, body) = get("photos", "Origin: https://example.invalid\r\n");
+    assert_eq!(status, 403);
+    assert_eq!(json(&body)["error"]["code"], "forbidden_origin");
+    assert_eq!(
+        cli_json(&index, &["index", "stats"])["generation"],
+        generation
+    );
+}
+
+#[test]
 fn loopback_api_searches_the_cli_index_and_enforces_origin() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

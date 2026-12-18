@@ -1,6 +1,7 @@
 import type { components, paths } from "./api.generated";
 
 export type Intent = components["schemas"]["Intent"];
+export type CollectionStats = components["schemas"]["CollectionStats"];
 export type IngestJob = components["schemas"]["IngestJob"];
 export type IngestResultPage = components["schemas"]["IngestResultPage"];
 export type JobAction = "cancel" | "resume";
@@ -61,6 +62,10 @@ export function createCollection(name: string, signal: AbortSignal): Promise<Col
     body: JSON.stringify(body),
     signal,
   });
+}
+
+export function readCollectionStats(name: string, signal: AbortSignal): Promise<CollectionStats> {
+  return request<CollectionStats>("/v1/collections/" + encodeURIComponent(name) + "/stats", { signal });
 }
 
 export async function readIndex(signal: AbortSignal): Promise<IndexDetails> {

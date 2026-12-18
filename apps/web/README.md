@@ -12,6 +12,9 @@ cargo run --locked -p openlens --features daemon -- --offline --index ./data ser
 Use the numeric loopback address printed by the daemon. Prepare the index with
 `openlens init` and `openlens index add` before starting the server.
 
+Open a collection's name in **Collections** to see its indexed images, file
+occurrences, videos, and sampled frames. Use **Refresh counts** after ingest.
+
 Choose, drop, or paste an image and select a collection. The crop editor
 accepts a dragged rectangle or numeric bounds. Exact results show the matched
 occurrences. Copy candidates show their individual Hamming distances and
