@@ -594,7 +594,7 @@ pub(crate) fn advance(transaction: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn has_image_extension(path: &Path) -> bool {
+pub(crate) fn has_image_extension(path: &Path) -> bool {
     const EXTENSIONS: [&str; 6] = ["png", "jpeg", "jpg", "jfif", "webp", "gif"];
     path.extension()
         .and_then(|extension| extension.to_str())

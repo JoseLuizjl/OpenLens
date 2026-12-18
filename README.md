@@ -220,6 +220,25 @@ lines beginning with `#` are comments. The file supports up to 256 rules and
 64 KiB. The complete rules file is checked before any entries are ingested.
 To ingest an excluded file on purpose, pass the file directly to `index add`.
 
+## Index a local ZIP
+
+Choose an existing output directory for the extracted images and a collection
+for their search results.
+
+```sh
+openlens --index ./data --offline index add-archive ./photos.zip --output ./extracted --collection photos
+openlens --index ./data --offline search ./query.jpg --intent copy --collection photos
+```
+
+ZIP import accepts stored or Deflate-compressed entries up to 64 MiB per archive,
+4,096 members, 32 MiB per member, and 256 MiB expanded. It checks archive paths
+and ignores non-image files. Nested ZIPs are not expanded. An unreadable image
+is reported as a failed image, while other valid images can still be indexed.
+
+Keep the extracted directory for previews. The same archive and destination
+reuse the existing files after checking their contents. A changed archive is
+kept in its own directory and adds separate observations to the collection.
+
 ## Optimize the index
 
 Run `openlens --offline --index ./data index optimize` to let SQLite update query

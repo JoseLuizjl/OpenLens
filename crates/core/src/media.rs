@@ -7,7 +7,7 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use crate::perceptual::BinaryFingerprints;
 use crate::{Error, Result};
 
-const MAX_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) const MAX_SIDE: u32 = 8192;
 pub(crate) const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_DECODER_ALLOCATION: u64 = 160 * 1024 * 1024;
