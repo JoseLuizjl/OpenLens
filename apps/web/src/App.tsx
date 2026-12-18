@@ -49,20 +49,26 @@ export function App() {
 
   return (
     <div className="shell">
+      <a className="skip-link" href="#workspace-main">Skip to workspace</a>
       <header className="header">
-        <button className="wordmark" onClick={() => setView("search")}>OpenLens</button>
+        <button className="wordmark" onClick={() => setView("search")}>
+          <span className="wordmark-icon" aria-hidden="true" />
+          OpenLens
+        </button>
         <nav aria-label="Workspace">
           <button aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Search</button>
           <button aria-current={view === "collections" ? "page" : undefined} onClick={() => setView("collections")}>Collections</button>
           <button aria-current={view === "jobs" ? "page" : undefined} onClick={() => setView("jobs")}>Jobs</button>
           <button aria-current={view === "models" ? "page" : undefined} onClick={() => setView("models")}>Models</button>
         </nav>
-        <span className="index-status" role="status" data-ready={index !== undefined && indexError === undefined}>
-          {indexError ? "Index unavailable" : index ? "Local index ready" : "Connecting"}
-        </span>
+        <div className="rail-status">
+          <span className="index-status" role="status" data-ready={index !== undefined && indexError === undefined}>
+            {indexError ? "Index unavailable" : index ? "Local index ready" : "Connecting"}
+          </span>
+        </div>
       </header>
 
-      <main>
+      <main id="workspace-main" tabIndex={-1}>
         {indexError && (
           <div role="alert" className="notice">
             <span>{indexError}</span>
@@ -221,7 +227,11 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
         ? searchRegions(queryFile, collection, limit, request.signal, setProgress)
         : searchImage(queryFile, intent, collection, limit, request.signal);
     search.then((response) => {
-      if (pending.current === request) setResult(response);
+      if (pending.current !== request) return;
+      setResult(response);
+      if (window.matchMedia("(max-width: 580px)").matches) {
+        document.getElementById("results-heading")?.scrollIntoView({ block: "start" });
+      }
     }).catch((failure: unknown) => {
       if (pending.current === request) setError(describeError(failure));
     }).finally(() => {
@@ -234,7 +244,10 @@ function SearchWorkspace({ active, index, collection, chooseCollection }: {
 
   return (
     <>
-      <h1>Image search</h1>
+      <div className="workspace-title">
+        <h1>Image search</h1>
+        {index && <p>{index.stats.assets.toLocaleString()} indexed {index.stats.assets === 1 ? "image" : "images"}</p>}
+      </div>
       <div className="workspace">
         <section className="query" aria-labelledby="query-heading">
           <h2 id="query-heading">{multiple ? "Query images" : "Query image"}</h2>
