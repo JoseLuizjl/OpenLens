@@ -198,6 +198,34 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/models:
+    get:
+      operationId: listModels
+      summary: List model revisions in the local registry
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: after
+          description: Cursor returned by the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Model metadata and local artifact availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [models, next_after]
+                properties:
+                  models:
+                    type: array
+                    items: { $ref: "#/components/schemas/LocalModel" }
+                  next_after: { type: [string, 'null'] }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/index/stats:
     get:
       operationId: indexStats
@@ -506,6 +534,21 @@ components:
             properties:
               display_name: { type: [string, 'null'] }
               observed_at: { type: string, format: date-time }
+    LocalModel:
+      type: object
+      required: [id, revision, architecture, license, format, size_bytes, artifact_state, providers, purpose]
+      properties:
+        id: { type: string }
+        revision: { type: string }
+        architecture: { type: string }
+        license: { type: string }
+        format: { type: string, enum: [onnx] }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        artifact_state: { type: string, enum: [present, missing, size_mismatch, invalid_type] }
+        providers:
+          type: array
+          items: { type: string, enum: [cpu, cuda, directml, coreml] }
+        purpose: { type: [string, 'null'], enum: [copy, instance, semantic, null] }
     Intent:
       type: string
       enum: [exact, copy, partial, movie]

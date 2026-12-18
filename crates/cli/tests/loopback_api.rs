@@ -30,6 +30,95 @@ fn json(body: &[u8]) -> Value {
 }
 
 #[test]
+fn reports_local_model_inventory_and_artifact_availability_over_loopback() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    cli_json(&index, &["init"]);
+    let (_daemon, address) = serve(&index);
+    let host = address.to_string();
+    let get = |route: &str| {
+        let (status, body) = request(address, &host, "GET", route, "", b"");
+        (status, body)
+    };
+    let (status, body) = get("/v1/models");
+    assert_eq!(status, 200);
+    assert_eq!(
+        json(&body),
+        serde_json::json!({"models": [], "next_after":null})
+    );
+
+    let artifact = temp.path().join("fixture.onnx");
+    let manifest = temp.path().join("fixture.json");
+    std::fs::write(
+        &artifact,
+        include_bytes!("../../../fixtures/onnx/flatten.onnx"),
+    )
+    .unwrap();
+    let mut metadata = json(include_bytes!("../../../fixtures/onnx/flatten.json"));
+    metadata["artifact"]["source"] =
+        serde_json::json!("https://private-model.example.invalid/fixture.onnx");
+    let id = metadata["id"].as_str().unwrap().to_owned();
+    for revision in ["inventory-v1", "inventory-v2"] {
+        metadata["revision"] = serde_json::json!(revision);
+        std::fs::write(&manifest, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        cli_json(
+            &index,
+            &[
+                "models",
+                "install",
+                "--manifest",
+                manifest.to_str().unwrap(),
+                "--artifact",
+                artifact.to_str().unwrap(),
+            ],
+        );
+    }
+    let (status, body) = get("/v1/models?limit=1");
+    assert_eq!(status, 200);
+    assert!(!String::from_utf8_lossy(&body).contains("private-model"));
+    let first = json(&body);
+    let model = &first["models"][0];
+    assert_eq!(model["id"], id);
+    assert_eq!(model["revision"], "inventory-v1");
+    assert_eq!(model["artifact_state"], "present");
+    assert_eq!(model["providers"], metadata["providers"]);
+    assert_eq!(model["license"], metadata["license"]);
+    assert_eq!(model["size_bytes"], metadata["artifact"]["size_bytes"]);
+
+    let cursor = first["next_after"].as_str().unwrap();
+    assert_eq!(cursor, format!("{id}@inventory-v1"));
+    let next = format!("/v1/models?limit=1&after={cursor}");
+    let (status, body) = get(&next);
+    assert_eq!(status, 200);
+    let second = json(&body);
+    assert_eq!(second["models"][0]["revision"], "inventory-v2");
+    assert!(second["next_after"].is_null());
+
+    let registered = index
+        .join("models")
+        .join(format!("model-{id}"))
+        .join("rev-inventory-v2")
+        .join("model.onnx");
+    std::fs::write(&registered, b"short").unwrap();
+    assert_eq!(
+        json(&get(&next).1)["models"][0]["artifact_state"],
+        "size_mismatch"
+    );
+    std::fs::remove_file(&registered).unwrap();
+    assert_eq!(
+        json(&get(&next).1)["models"][0]["artifact_state"],
+        "missing"
+    );
+    std::fs::create_dir(&registered).unwrap();
+    assert_eq!(
+        json(&get(&next).1)["models"][0]["artifact_state"],
+        "invalid_type"
+    );
+    assert_eq!(get("/v1/models?limit=101").0, 400);
+    assert_eq!(get("/v1/models?after=invalid").0, 400);
+}
+
+#[test]
 fn searches_local_batches_and_replays_completed_rows_over_loopback() {
     let temp = tempfile::tempdir().unwrap();
     let index = temp.path().join("index");

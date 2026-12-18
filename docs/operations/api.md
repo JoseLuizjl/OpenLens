@@ -64,6 +64,12 @@ observation time. For later pages, pass `next_offset` as `offset` and reuse
 `generation` from the first response. Start again at offset zero after
 `409 index_generation_changed`.
 
+Use `GET /v1/models` to list installed model revisions and their recorded
+license, providers, purpose, and expected artifact size. A `present` artifact
+is a regular file with the expected size. Run `openlens models verify` to
+verify the digest. Continue a list with `after` set to the returned `next_after`
+value.
+
 Send `POST /v1/ingest` with `Content-Type: application/json` and a body such as
 `{"manifest":"/home/me/images.jsonl","collection":"photos"}`. Use an absolute
 path on the daemon's filesystem. Relative rows in the manifest resolve from

@@ -4,6 +4,7 @@ mod ingest_results;
 mod ingest_resume;
 mod jobs;
 mod local_path;
+mod models;
 mod movie_search;
 mod preview;
 mod search;
@@ -86,6 +87,7 @@ pub fn run(
                     .post(create_collection)
                     .layer(DefaultBodyLimit::max(MAX_COLLECTION_BODY)),
             )
+            .route("/v1/models", get(models::list))
             .route("/v1/index/stats", get(index_stats))
             .route("/v1/index/verify", post(verify_index))
             .route(

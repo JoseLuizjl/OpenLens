@@ -39,6 +39,9 @@ stopped job from its last saved row. From the terminal, submit a manifest with `
 Open **Row results** on a job to inspect processed manifest rows. Use **Next
 rows** and **Previous rows** to navigate the saved outcomes.
 
+Open **Models** to inspect the local revisions, licenses, providers, and artifact
+availability. Use **Refresh models** after changing the registry through the CLI.
+
 Open **Collections** to create a new collection or choose one to search.
 The collection list refreshes after a successful creation.
 
