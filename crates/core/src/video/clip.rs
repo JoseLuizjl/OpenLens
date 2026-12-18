@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::fs;
 use std::path::Path;
@@ -17,6 +18,10 @@ const MAX_QUERY_SAMPLES: usize = 512;
 const MAX_FRAME_POSTINGS: usize = 96;
 const MIN_ALIGNED_FRAMES: usize = 3;
 const OFFSET_BIN_US: i128 = 20_000;
+const MIN_TIME_SCALED_FRAMES: usize = 4;
+const MAX_TIME_SCALE_ANCHORS: usize = 16;
+const TIME_SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+const MAX_TIME_SCALE_ERROR_US: i128 = 20_000;
 
 #[derive(Debug, Serialize)]
 pub struct ClipSearch {
@@ -49,6 +54,7 @@ pub struct ClipMatch {
     pub query_end_pts: i64,
     pub matched_frames: usize,
     pub offset_seconds: f64,
+    pub reference_seconds_per_query_second: f64,
     pub max_alignment_error_ms: f64,
     pub verification: &'static str,
     pub confidence: Option<f64>,
@@ -74,7 +80,14 @@ struct VideoEvidence {
 struct FrameLink {
     query_pts: i64,
     reference_pts: i64,
+    query_us: i128,
     offset: i128,
+}
+
+impl FrameLink {
+    fn reference_us(self) -> i128 {
+        self.query_us + self.offset
+    }
 }
 
 struct Alignment {
@@ -83,6 +96,17 @@ struct Alignment {
     count: usize,
     offset: i128,
     max_error: i128,
+    time_scale: f64,
+}
+
+impl Alignment {
+    fn rank(&self) -> (usize, Reverse<i128>, Reverse<i64>) {
+        (
+            self.count,
+            Reverse(self.max_error),
+            Reverse(self.start.reference_pts),
+        )
+    }
 }
 
 impl Index {
@@ -120,7 +144,11 @@ impl Index {
             gather_evidence(&snapshot, &clip, collection)?;
         snapshot.commit()?;
 
-        let mut matches: Vec<_> = evidence.into_values().filter_map(best_match).collect();
+        let query_tick_us = relative_us(1, 0, clip.time_base_numerator, clip.time_base_denominator);
+        let mut matches: Vec<_> = evidence
+            .into_values()
+            .filter_map(|video| best_match(video, query_tick_us))
+            .collect();
         matches.sort_by(|left, right| {
             right
                 .matched_frames
@@ -220,6 +248,7 @@ fn gather_evidence(
             let link = FrameLink {
                 query_pts: frame.pts,
                 reference_pts: posting.pts,
+                query_us: query_time,
                 offset,
             };
             let video = match videos.entry(posting.occurrence) {
@@ -252,21 +281,31 @@ fn read_posting(row: &Row<'_>) -> rusqlite::Result<FramePosting> {
     })
 }
 
-fn best_match(video: VideoEvidence) -> Option<ClipMatch> {
-    let best = video
+fn best_match(video: VideoEvidence, query_tick_us: i128) -> Option<ClipMatch> {
+    let fixed_offset = video
         .offsets
         .iter()
         .filter_map(|(key, first)| {
             let second = video.offsets.get(&(key + 1)).map_or(&[][..], Vec::as_slice);
             align(first, second)
         })
-        .max_by(|left, right| {
-            left.count
-                .cmp(&right.count)
-                .then_with(|| right.max_error.cmp(&left.max_error))
-                .then_with(|| right.start.reference_pts.cmp(&left.start.reference_pts))
-        })?;
+        .max_by_key(Alignment::rank);
+    let minimum = fixed_offset
+        .as_ref()
+        .map_or(MIN_TIME_SCALED_FRAMES, |fixed| {
+            fixed.count.max(MIN_TIME_SCALED_FRAMES)
+        });
     let reference = video.reference;
+    let reference_tick_us = relative_us(1, 0, reference.numerator, reference.denominator);
+    let best = align_time_scaled(&video.offsets, minimum)
+        .filter(|scaled| {
+            fixed_offset.as_ref().is_none_or(|fixed| {
+                let timing_precision =
+                    (query_tick_us as f64 * scaled.time_scale).ceil() as i128 + reference_tick_us;
+                scaled.count > fixed.count || fixed.max_error - scaled.max_error > timing_precision
+            })
+        })
+        .or(fixed_offset)?;
     let seconds = |pts| {
         relative_us(
             pts,
@@ -290,8 +329,13 @@ fn best_match(video: VideoEvidence) -> Option<ClipMatch> {
         query_end_pts: best.end.query_pts,
         matched_frames: best.count,
         offset_seconds: best.offset as f64 / 1_000_000.0,
+        reference_seconds_per_query_second: best.time_scale,
         max_alignment_error_ms: best.max_error as f64 / 1_000.0,
-        verification: "ordered_exact_decoded_frames",
+        verification: if best.time_scale == 1.0 {
+            "ordered_exact_decoded_frames"
+        } else {
+            "ordered_exact_decoded_frames_time_scaled"
+        },
         confidence: None,
     })
 }
@@ -326,10 +370,133 @@ fn align(first: &[FrameLink], second: &[FrameLink]) -> Option<Alignment> {
         count,
         offset: min_offset + max_error,
         max_error,
+        time_scale: 1.0,
+    })
+}
+
+fn align_time_scaled(
+    offsets: &BTreeMap<i128, Vec<FrameLink>>,
+    minimum: usize,
+) -> Option<Alignment> {
+    // Each anchor must identify one reference timestamp independently of the fitted timing.
+    let mut unique = BTreeMap::new();
+    for &link in offsets.values().flatten() {
+        unique
+            .entry(link.query_pts)
+            .and_modify(|current| *current = None)
+            .or_insert(Some(link));
+    }
+    let links: Vec<_> = unique.into_values().flatten().collect();
+    if links.len() < minimum {
+        return None;
+    }
+    let anchor_count = links.len().min(MAX_TIME_SCALE_ANCHORS);
+    let anchors: Vec<_> = (0..anchor_count)
+        .map(|i| links[i * (links.len() - 1) / (anchor_count - 1)])
+        .collect();
+
+    let mut best: Option<Alignment> = None;
+    for (i, &first) in anchors.iter().enumerate() {
+        for &last in &anchors[i + 1..] {
+            let query_delta = last.query_us - first.query_us;
+            let reference_delta = last.reference_us() - first.reference_us();
+            if query_delta <= 0 || reference_delta <= 0 {
+                continue;
+            }
+            let scale = reference_delta as f64 / query_delta as f64;
+            if scale == 1.0 || !TIME_SCALE_RANGE.contains(&scale) {
+                continue;
+            }
+            if let Some(candidate) = verify_time_scale(&links, first, scale, minimum)
+                && best
+                    .as_ref()
+                    .is_none_or(|best| candidate.rank() > best.rank())
+            {
+                best = Some(candidate);
+            }
+        }
+    }
+    best
+}
+
+fn verify_time_scale(
+    links: &[FrameLink],
+    anchor: FrameLink,
+    scale: f64,
+    minimum: usize,
+) -> Option<Alignment> {
+    let mut start = None;
+    let mut end = None::<FrameLink>;
+    let mut count = 0;
+    let mut max_error = 0;
+    for &link in links {
+        let expected = anchor.reference_us()
+            + (((link.query_us - anchor.query_us) as f64) * scale).round() as i128;
+        let error = (link.reference_us() - expected).abs();
+        if error > MAX_TIME_SCALE_ERROR_US
+            || end.is_some_and(|previous| link.reference_pts <= previous.reference_pts)
+        {
+            continue;
+        }
+        start.get_or_insert(link);
+        end = Some(link);
+        count += 1;
+        max_error = max_error.max(error);
+    }
+    if count < minimum {
+        return None;
+    }
+    Some(Alignment {
+        start: start?,
+        end: end?,
+        count,
+        offset: anchor.reference_us() - ((anchor.query_us as f64) * scale).round() as i128,
+        max_error,
+        time_scale: scale,
     })
 }
 
 fn relative_us(pts: i64, first: i64, numerator: u32, denominator: u32) -> i128 {
     (i128::from(pts) - i128::from(first)) * i128::from(numerator) * 1_000_000
         / i128::from(denominator)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fits_time_scale_without_ambiguous_or_inconsistent_timestamps() {
+        let pairs: [(i64, i64); 8] = [
+            (0, 300),
+            (50, 400),
+            (150, 600),
+            (200, 700),
+            (250, 450),
+            (250, 800),
+            (300, 50),
+            (350, 1000),
+        ];
+        let mut offsets = BTreeMap::<i128, Vec<FrameLink>>::new();
+        for (query_pts, reference_pts) in pairs {
+            let offset = i128::from(reference_pts - query_pts) * 1000;
+            offsets
+                .entry(offset.div_euclid(OFFSET_BIN_US))
+                .or_default()
+                .push(FrameLink {
+                    query_pts,
+                    reference_pts,
+                    query_us: i128::from(query_pts) * 1000,
+                    offset,
+                });
+        }
+        let fitted = align_time_scaled(&offsets, MIN_TIME_SCALED_FRAMES).unwrap();
+        assert_eq!(fitted.time_scale, 2.0);
+        assert_eq!(fitted.offset, 300_000);
+        assert_eq!(fitted.max_error, 0);
+        assert_eq!(fitted.count, 5);
+        assert_eq!(fitted.start.reference_pts, 300);
+        assert_eq!(fitted.end.reference_pts, 1000);
+        assert!(align_time_scaled(&offsets, 6).is_none());
+    }
 }

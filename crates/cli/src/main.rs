@@ -957,6 +957,13 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                             hit.matched_frames,
                             hit.path
                         )?;
+                        if hit.reference_seconds_per_query_second != 1.0 {
+                            writeln!(
+                                out,
+                                "  {:.3} indexed seconds per query second",
+                                hit.reference_seconds_per_query_second
+                            )?;
+                        }
                     }
                     Ok(())
                 })?;
