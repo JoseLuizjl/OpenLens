@@ -133,6 +133,12 @@ Use `GET /v1/jobs` to list local manifest jobs and `GET /v1/jobs/{id}` for
 progress on a job from `openlens index add --manifest … --job`. Each summary
 includes the state, completed and failed row counts, and last update time.
 
+Use `GET /v1/jobs/{id}/events` to follow changes as server-sent events. Each
+`state` event contains the current job summary. Reconnect with the last event's
+`id` in the `Last-Event-ID` header to receive the latest changed snapshot.
+Streams close at a terminal state or after 30 seconds. On a read failure, the
+stream sends a redacted `error` event before closing.
+
 Use `GET /v1/jobs/{id}/results?limit=20` to read saved row outcomes in manifest line order.
 Pass `next_after` as `after` to continue. The response includes indexed, unchanged,
 skipped, and failed file counts when the worker produced an ingest report.

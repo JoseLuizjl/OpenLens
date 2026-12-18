@@ -12,33 +12,23 @@ use futures_util::stream::unfold;
 use openlens_core::Index;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, watch};
 
 use crate::ApiState;
 use crate::http_error::{ApiError, ErrorDetail};
 
 const MAX_JOBS: usize = 16;
-const MAX_STREAMS: usize = 8;
 const RESULT_RETENTION: Duration = Duration::from_secs(300);
 
+#[derive(Default)]
 pub(crate) struct SearchJobs {
     registry: Mutex<Registry>,
-    streams: Arc<Semaphore>,
 }
 
 #[derive(Default)]
 struct Registry {
     last_id: u64,
     entries: BTreeMap<u64, Arc<Job>>,
-}
-
-impl Default for SearchJobs {
-    fn default() -> Self {
-        Self {
-            registry: Mutex::default(),
-            streams: Arc::new(Semaphore::new(MAX_STREAMS)),
-        }
-    }
 }
 
 pub(crate) enum JobKind {
@@ -323,9 +313,7 @@ pub(crate) async fn events(
 ) -> Result<Response, ApiError> {
     let job = state.search_jobs.get(query_id(id)?)?;
     let last = last_event(&headers)?;
-    let slot = Arc::clone(&state.search_jobs.streams)
-        .try_acquire_owned()
-        .map_err(|_| ApiError::busy())?;
+    let slot = state.reserve_event_stream()?;
     let updates = job.progress.subscribe();
     let events = unfold(
         (updates, last, slot),

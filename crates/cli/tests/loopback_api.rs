@@ -3,6 +3,8 @@
 #[path = "support/loopback.rs"]
 mod loopback;
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -116,6 +118,24 @@ fn reports_local_model_inventory_and_artifact_availability_over_loopback() {
     );
     assert_eq!(get("/v1/models?limit=101").0, 400);
     assert_eq!(get("/v1/models?after=invalid").0, 400);
+}
+
+fn read_ingest_event(reader: &mut impl BufRead) -> (String, Value) {
+    let mut id = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(
+            reader.read_line(&mut line).unwrap() > 0,
+            "missing ingest event"
+        );
+        if let Some(value) = line.trim_end().strip_prefix("id: ") {
+            id = Some(value.to_owned());
+        }
+        if let Some(payload) = line.trim_end().strip_prefix("data: ") {
+            return (id.expect("ingest event ID"), json(payload.as_bytes()));
+        }
+    }
 }
 
 #[test]
@@ -906,6 +926,16 @@ fn reads_and_cancels_persistent_jobs_over_loopback() {
     };
     let job = format!("/v1/jobs/{}", queued.id);
     let cancel = format!("{job}/cancel");
+    let events = format!("{job}/events");
+    let get_events =
+        |route: &str, headers: &str| request(address, &authority, "GET", route, headers, b"");
+    assert_eq!(get_events(&events, "Last-Event-ID: invalid\r\n").0, 400);
+    assert_eq!(get_events("/v1/jobs/999/events", "").0, 404);
+    assert_eq!(
+        get_events(&events, "Origin: https://example.invalid\r\n").0,
+        403
+    );
+
     let (status, jobs) = get("/v1/jobs?limit=1");
     assert_eq!(status, 200);
     assert_eq!(jobs.as_array().unwrap().len(), 1);
@@ -936,6 +966,20 @@ fn reads_and_cancels_persistent_jobs_over_loopback() {
         let (status, response) = request(address, &authority, "POST", route, &headers, b"");
         (status, json(&response))
     };
+    let mut socket = TcpStream::connect_timeout(&address, HTTP_TIMEOUT).unwrap();
+    socket.set_read_timeout(Some(HTTP_TIMEOUT)).unwrap();
+    write!(
+        socket,
+        "GET {events} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut stream = BufReader::new(socket);
+    let mut status_line = String::new();
+    stream.read_line(&mut status_line).unwrap();
+    assert!(status_line.starts_with("HTTP/1.1 200 "), "{status_line}");
+    let (pending_cursor, pending) = read_ingest_event(&mut stream);
+    assert_eq!(pending, jobs[0]);
+
     for _ in 0..2 {
         let (status, response) = post(&cancel);
         assert_eq!(status, 200);
@@ -944,6 +988,11 @@ fn reads_and_cancels_persistent_jobs_over_loopback() {
         assert_eq!(response["rows_done"], 0);
     }
     assert_eq!(post("/v1/jobs/999/cancel").0, 404);
+    let (cancelled_cursor, cancelled) = read_ingest_event(&mut stream);
+    assert_ne!(cancelled_cursor, pending_cursor);
+    assert_eq!(cancelled["state"], "cancelled");
+    assert_eq!(cancelled["cancel_requested"], true);
+    assert_eq!(cancelled["rows_done"], 0);
 
     let result = cli_json(&index, &["jobs", "resume", &queued.id.to_string()]);
     assert_eq!(result[0]["status"], "ok");
@@ -953,6 +1002,14 @@ fn reads_and_cancels_persistent_jobs_over_loopback() {
     assert_eq!(finished["rows_done"], 1);
     assert_eq!(finished["failed_rows"], 0);
     assert_eq!(finished["cancel_requested"], false);
+    let (status, body) = get_events(&events, &format!("Last-Event-ID: {cancelled_cursor}\r\n"));
+    assert_eq!(status, 200);
+    let (finished_cursor, event) = read_ingest_event(&mut body.as_slice());
+    assert_ne!(finished_cursor, cancelled_cursor);
+    assert_eq!(event, finished);
+    let (status, body) = get_events(&events, &format!("Last-Event-ID: {finished_cursor}\r\n"));
+    assert_eq!(status, 200);
+    assert!(!String::from_utf8_lossy(&body).contains("data:"));
     assert_eq!(post(&cancel), (200, finished));
 }
 
