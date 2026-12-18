@@ -1,5 +1,5 @@
 use openlens_core::SearchStatus;
-use openlens_core::video::{VideoFrameMatch, VideoSearch};
+use openlens_core::video::{VideoFrameMatch, VideoLabels, VideoSearch};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -17,6 +17,8 @@ pub(crate) struct MovieResult {
 struct FrameResult {
     video_id: String,
     title: String,
+    #[serde(flatten)]
+    labels: VideoLabels,
     pts: i64,
     time_base_numerator: u32,
     time_base_denominator: u32,
@@ -44,6 +46,7 @@ impl From<VideoFrameMatch> for FrameResult {
         Self {
             video_id: hit.video_id,
             title: hit.title,
+            labels: hit.labels,
             pts: hit.pts,
             time_base_numerator: hit.time_base_numerator,
             time_base_denominator: hit.time_base_denominator,

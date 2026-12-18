@@ -143,6 +143,15 @@ function MovieHits({ result }: { result: MovieSearchResult }) {
         <li key={hit.video_id + "/" + hit.pts + "/" + position}>
           <article>
             <h3>{hit.title}</h3>
+            {(hit.season !== undefined || hit.episode !== undefined || hit.edition) && (
+              <p className="video-labels">
+                {[
+                  hit.season === undefined ? undefined : "Season " + hit.season,
+                  hit.episode === undefined ? undefined : "Episode " + hit.episode,
+                  hit.edition,
+                ].filter(Boolean).join(" · ")}
+              </p>
+            )}
             <p>{formatVideoTime(hit.timestamp_seconds)} · Exact decoded frame</p>
             <details>
               <summary>Frame timing</summary>

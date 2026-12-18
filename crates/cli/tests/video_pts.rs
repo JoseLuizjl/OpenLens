@@ -113,6 +113,12 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
         "Authorized Fixture",
         "--frame-interval-seconds",
         "0",
+        "--season",
+        "0",
+        "--episode",
+        "2",
+        "--edition",
+        "Trailer",
     ];
     let report = cli(&index, &ingest);
     assert_eq!(report["frame_count"], 4);
@@ -147,6 +153,9 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
     assert_eq!(result["status"], "match");
     let hit = &result["matches"][0];
     assert_eq!(hit["title"], "Authorized Fixture");
+    assert_eq!(hit["season"], 0);
+    assert_eq!(hit["episode"], 2);
+    assert_eq!(hit["edition"], "Trailer");
     assert_eq!(hit["video_id"], report["video_id"]);
     assert_eq!(hit["pts"], 1100);
     assert_eq!(hit["time_base_numerator"], 1);
@@ -189,6 +198,38 @@ fn finds_a_variable_frame_rate_screenshot_at_its_real_pts() {
 
     let outside = cli(&index, &search[..4]);
     assert_eq!(outside["status"], "no_match");
+
+    let alternate = temp.path().join("theatrical.mkv");
+    std::fs::copy(&video, &alternate).unwrap();
+    let mut alternate_ingest = ingest;
+    alternate_ingest[2] = alternate.to_str().unwrap();
+    *alternate_ingest.last_mut().unwrap() = "Theatrical";
+    let separate = cli(&index, &alternate_ingest);
+    assert_eq!(separate["video_id"], report["video_id"]);
+    let multiple = cli(&index, &search);
+    let matches = multiple["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 2);
+    for edition in ["Theatrical", "Trailer"] {
+        assert!(
+            matches
+                .iter()
+                .any(|hit| hit["edition"] == edition && hit["pts"] == 1100)
+        );
+    }
+    *alternate_ingest.last_mut().unwrap() = "Director's cut";
+    assert_eq!(cli(&index, &alternate_ingest)["changed"], true);
+    assert_eq!(cli(&index, &alternate_ingest)["changed"], false);
+    cli(
+        &index,
+        &[
+            "index",
+            "remove",
+            alternate.to_str().unwrap(),
+            "--collection",
+            "cinema",
+            "--yes",
+        ],
+    );
 
     run(Command::new(&ffmpeg)
         .args([

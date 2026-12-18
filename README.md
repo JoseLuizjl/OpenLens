@@ -126,6 +126,10 @@ allows up to 20,000 sampled frames and ten minutes of decoding per file.
 Search compares decoded 8-bit RGBA pixels to the indexed samples. Results
 include the stream PTS and time base, plus the time from the first displayed
 frame. A video with repeated pixels can return multiple timestamps.
+Use `--season`, `--episode`, and `--edition` to label a reference. Season zero
+is valid for specials. Search results include the supplied labels alongside the
+timestamp in that exact reference. Re-index the path with the labels you want
+to retain. Omitted labels are cleared on re-index.
 
 To run the native video integration test, set `OPENLENS_TEST_FFMPEG_DIR` to
 the directory containing FFmpeg and FFprobe.

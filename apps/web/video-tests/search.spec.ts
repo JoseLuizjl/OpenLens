@@ -37,6 +37,7 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
   cli(["collection", "create", "cinema"]);
   const indexed = cli([
     "index", "add", video, "--video", "--collection", "cinema", "--title", "Fixture Video",
+    "--season", "0", "--episode", "2", "--edition", "Trailer",
     "--frame-interval-seconds", "0", "--ffmpeg-dir", tools,
   ]);
   expect(indexed.frame_count).toBe(4);
@@ -63,10 +64,14 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
     const result = await response;
     expect(result.status()).toBe(200);
     const match = (await result.json()).matches[0];
-    expect(match).toMatchObject({ video_id: indexed.video_id, title: "Fixture Video", pts: 1100 });
+    expect(match).toMatchObject({
+      video_id: indexed.video_id, title: "Fixture Video", pts: 1100,
+      season: 0, episode: 2, edition: "Trailer",
+    });
     expect(match).not.toHaveProperty("path");
     const frames = page.getByRole("list", { name: "Matching video frames" });
     await expect(frames.getByRole("heading", { name: "Fixture Video" })).toBeVisible();
+    await expect(frames.getByText("Season 0 · Episode 2 · Trailer")).toBeVisible();
     await expect(frames.getByText("00:00:01.100 · Exact decoded frame")).toBeVisible();
     await frames.getByText("Frame timing").press("Enter");
     await expect(frames.getByText("1100", { exact: true })).toBeVisible();

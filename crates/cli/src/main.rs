@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use openlens_core::models::ModelError;
-use openlens_core::video::VideoTools;
+use openlens_core::video::{VideoLabels, VideoTools};
 use openlens_core::{ImageSearchIntent, QueryCombination};
 use openlens_core::{Index, MatchType};
 use serde::Serialize;
@@ -225,11 +225,20 @@ enum IndexCommand {
         /// Display title for the indexed video.
         #[arg(long, requires = "video")]
         title: Option<String>,
+        /// Season number. Use zero for specials.
+        #[arg(long, requires = "video")]
+        season: Option<u32>,
+        /// Episode number, starting at one.
+        #[arg(long, requires = "video", value_parser = clap::value_parser!(u32).range(1..))]
+        episode: Option<u32>,
+        /// Reference edition or cut, such as trailer or theatrical.
+        #[arg(long, requires = "video")]
+        edition: Option<String>,
         /// Seconds between samples. Zero indexes every decoded frame.
         #[arg(long, requires = "video", value_parser = clap::value_parser!(u32).range(0..=60))]
         frame_interval_seconds: Option<u32>,
         #[command(flatten)]
-        encoder: EncoderArgs,
+        encoder: Box<EncoderArgs>,
     },
     /// Remove one indexed path while preserving the source file.
     Remove {
@@ -433,6 +442,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 video,
                 ffmpeg_dir,
                 title,
+                season,
+                episode,
+                edition,
                 frame_interval_seconds,
                 encoder,
             } => {
@@ -477,12 +489,17 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                 if video {
                     let tools = VideoTools::locate(ffmpeg_dir.as_deref())
                         .map_err(|error| CliError::Capability(error.to_string()))?;
-                    let report = Index::open(&directory)?.ingest_video(
+                    let report = Index::open(&directory)?.ingest_video_with_labels(
                         &path,
                         &collection,
                         title.as_deref(),
                         frame_interval_seconds.unwrap_or(1),
                         &tools,
+                        &VideoLabels {
+                            season,
+                            episode,
+                            edition,
+                        },
                     )?;
                     output(writer, format, &report, |out| {
                         let action = if report.changed {
@@ -954,8 +971,9 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     for hit in &result.matches {
                         writeln!(
                             out,
-                            "{}  {:.3} to {:.3}s  {} aligned frames  {}",
+                            "{}{}  {:.3} to {:.3}s  {} aligned frames  {}",
                             hit.title,
+                            hit.labels,
                             hit.timestamp_start_seconds,
                             hit.timestamp_end_seconds,
                             hit.matched_frames,
@@ -983,8 +1001,8 @@ fn run(cli: Cli, writer: &mut impl Write) -> Result<u8, CliError> {
                     for hit in &result.matches {
                         writeln!(
                             out,
-                            "{:.3}s  {} ({})",
-                            hit.timestamp_seconds, hit.title, hit.path
+                            "{:.3}s  {}{} ({})",
+                            hit.timestamp_seconds, hit.title, hit.labels, hit.path
                         )?;
                     }
                     Ok(())
