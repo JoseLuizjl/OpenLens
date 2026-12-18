@@ -16,7 +16,7 @@ use crate::{Error, Result};
 
 pub(crate) const DATABASE_NAME: &str = "openlens.sqlite3";
 const APPLICATION_ID: i64 = 0x4F4C454E;
-const SCHEMA_VERSION: i64 = crate::video::VIDEO_LABEL_SCHEMA_VERSION;
+const SCHEMA_VERSION: i64 = crate::video::VIDEO_FINGERPRINT_SCHEMA_VERSION;
 const MAX_FAILURE_DETAILS: usize = 50;
 
 pub struct Index {
@@ -553,6 +553,10 @@ fn migrate(transaction: &Transaction<'_>, version: i64) -> Result<()> {
             crate::video::VIDEO_LABEL_SCHEMA_VERSION,
         )?;
     }
+    if version < crate::video::VIDEO_FINGERPRINT_SCHEMA_VERSION {
+        transaction.execute_batch(include_str!("schema_v9.sql"))?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
     Ok(())
 }
 
@@ -673,7 +677,7 @@ mod tests {
 
     #[test]
     fn legacy_versions_keep_exact_results_and_accept_perceptual_backfill() {
-        for version in [1, 4, 5, 6, 7] {
+        for version in [1, 4, 5, 6, 7, 8] {
             verify_image_migration(version);
         }
     }
@@ -700,6 +704,7 @@ mod tests {
             include_str!("schema_v5.sql"),
             include_str!("schema_video.sql"),
             include_str!("schema_v7.sql"),
+            include_str!("schema_v8.sql"),
         ];
         for migration in &migrations[..(version - 1) as usize] {
             connection.execute_batch(migration).unwrap();
@@ -734,7 +739,10 @@ mod tests {
             let hash: [u8; 32] = Sha256::digest(rgba.as_raw()).into();
             connection
                 .execute(
-                    "INSERT INTO indexed_videos VALUES
+                    "INSERT INTO indexed_videos (
+                         id, collection, path, title, byte_hash, width, height, time_base_numerator,
+                         time_base_denominator, first_pts, interval_seconds, sample_count
+                     ) VALUES
                      (1, 'default', 'legacy.mkv', 'Legacy', zeroblob(32), 32, 32, 1, 1000, 300, 0, 1)",
                     [],
                 )
@@ -767,6 +775,16 @@ mod tests {
         assert_eq!(exact.matches[0].match_type, MatchType::ExactBytes);
         if has_video {
             assert_legacy_video(&mut reader);
+            let resized = root.path().join("resized.png");
+            image::open(&image)
+                .unwrap()
+                .thumbnail_exact(48, 48)
+                .save(&resized)
+                .unwrap();
+            let result = reader.search_movie(&resized, "default", 1).unwrap();
+            assert_eq!(result.status, SearchStatus::Partial);
+            assert_eq!(result.degraded_capabilities, ["video_fingerprints_missing"]);
+            assert!(result.related.is_empty());
         }
         if version == 1 {
             assert_eq!(

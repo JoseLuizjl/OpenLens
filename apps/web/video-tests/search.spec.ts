@@ -16,6 +16,7 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
   const index = testInfo.outputPath("index");
   const video = testInfo.outputPath("private-video.mkv");
   const screenshot = testInfo.outputPath("screenshot.png");
+  const resized = testInfo.outputPath("resized.jpg");
   await mkdir(dirname(screenshot), { recursive: true });
   const ffmpeg = resolve(tools, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
   execFileSync(ffmpeg, [
@@ -26,6 +27,10 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
   execFileSync(ffmpeg, [
     "-hide_banner", "-v", "error", "-nostdin", "-i", video,
     "-vf", "select=eq(n\\,2)", "-frames:v", "1", "-threads:v", "1", "-pix_fmt", "rgba", screenshot,
+  ], { windowsHide: true });
+  execFileSync(ffmpeg, [
+    "-hide_banner", "-v", "error", "-nostdin", "-i", screenshot,
+    "-vf", "scale=144:100", "-frames:v", "1", "-threads:v", "1", resized,
   ], { windowsHide: true });
 
   const common = ["--index", index, "--offline"];
@@ -78,6 +83,12 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
     await expect(frames.getByText("1/1000", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath("video-frame.png"), fullPage: true });
+
+    await page.getByLabel("Query image file").setInputFiles(resized);
+    await page.getByRole("button", { name: "Search images" }).click();
+    const similar = page.getByRole("list", { name: "Similar video frames" });
+    await expect(similar.getByText("00:00:01.100 · Similar frame, unverified")).toBeVisible();
+    await expect(frames).toHaveCount(0);
 
     await collection.selectOption("default");
     await page.getByRole("button", { name: "Search images" }).click();
