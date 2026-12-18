@@ -202,6 +202,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ingest/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Index sampled frames from an absolute local video path
+         * @description The request remains open while OpenLens indexes the file. One ingest worker serves both manifest jobs and video imports.
+         */
+        post: operations["importVideo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/index/stats": {
         parameters: {
             query?: never;
@@ -697,6 +717,7 @@ export interface operations {
                         max_upload_bytes: number;
                         max_query_images: number;
                         network_acquisition: boolean;
+                        video_ingest: boolean;
                     };
                 };
             };
@@ -990,6 +1011,51 @@ export interface operations {
             404: components["responses"]["Error"];
             429: components["responses"]["Error"];
             default: components["responses"]["Error"];
+        };
+    };
+    importVideo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    path: string;
+                    /** @default default */
+                    collection?: string;
+                    title?: string;
+                    season?: number;
+                    episode?: number;
+                    edition?: string;
+                    /** @default 1 */
+                    frame_interval_seconds?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The video is indexed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        video_id: string;
+                        frame_count: number;
+                        changed: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     indexStats: {

@@ -40,6 +40,7 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
   }));
   cli(["init"]);
   cli(["collection", "create", "cinema"]);
+  cli(["collection", "create", "browser-video"]);
   const indexed = cli([
     "index", "add", video, "--video", "--collection", "cinema", "--title", "Fixture Video",
     "--season", "0", "--episode", "2", "--edition", "Trailer",
@@ -49,7 +50,7 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
   const expected = cli(["search", screenshot, "--intent", "movie", "--collection", "cinema"]);
   expect(expected.matches[0].pts).toBe(1100);
 
-  const daemon = startTestDaemon(executable, common);
+  const daemon = startTestDaemon(executable, common, ["--ffmpeg-dir", tools]);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(await daemon.address);
@@ -94,6 +95,40 @@ test("finds an indexed video frame at its original presentation timestamp", asyn
     await page.getByRole("button", { name: "Search images" }).click();
     await expect(page.getByText("No matching video frames in default.")).toBeVisible();
     await expect(frames).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Collections", exact: true }).click();
+    await page.getByText("Import a video reference", { exact: true }).click();
+    const importForm = page.getByRole("form", { name: "Import video" });
+    await importForm.getByLabel("Video collection").selectOption("browser-video");
+    const videoPath = importForm.getByLabel("Video path");
+    const importButton = importForm.getByRole("button", { name: "Import video" });
+    await videoPath.fill("relative.mkv");
+    await importButton.click();
+    await expect(importForm.getByRole("alert")).toContainText("absolute local path");
+
+    const forbidden = await page.request.post(new URL("/v1/ingest/video", await daemon.address).href, {
+      headers: { Origin: "https://example.invalid" },
+      data: { path: video, collection: "browser-video" },
+    });
+    expect(forbidden.status()).toBe(403);
+
+    await videoPath.fill('"' + video + '"');
+    await importForm.getByLabel("Video title (optional)").fill("Browser reference");
+    await importForm.getByLabel("Index every frame").check();
+    await importForm.getByText("Season, episode and edition", { exact: true }).click();
+    await importForm.getByLabel("Season", { exact: true }).fill("0");
+    await importForm.getByLabel("Episode", { exact: true }).fill("2");
+    await importForm.getByLabel("Edition", { exact: true }).fill("Web import");
+    await importButton.click();
+    await expect(importForm.getByRole("status")).toHaveText("Indexed 4 frames in browser-video.");
+    await importForm.getByRole("button", { name: "Search this collection" }).click();
+    await expect(collection).toHaveValue("browser-video");
+    await page.getByLabel("Query image file").setInputFiles(screenshot);
+    await page.getByLabel("Find video frame").check();
+    await page.getByRole("button", { name: "Search images" }).click();
+    await expect(frames.getByRole("heading", { name: "Browser reference" })).toBeVisible();
+    await expect(frames.getByText("Season 0 · Episode 2 · Web import")).toBeVisible();
+    await expect(frames.getByText("00:00:01.100 · Exact decoded frame")).toBeVisible();
   } finally {
     await daemon.stop();
   }

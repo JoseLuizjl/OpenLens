@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-export function startTestDaemon(executable: string, common: string[]) {
+export function startTestDaemon(executable: string, common: string[], tools: string[] = []) {
   const webDirectory = resolve(process.env.OPENLENS_WEB_DIR ?? "dist");
-  const daemon = spawn(executable, [...common, "serve", "--port", "0", "--web-dir", webDirectory], {
+  const daemon = spawn(executable, [...common, "serve", "--port", "0", "--web-dir", webDirectory, ...tools], {
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
   });
